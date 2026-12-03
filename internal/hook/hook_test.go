@@ -36,14 +36,14 @@ func TestSessionStart(t *testing.T) {
 	ctx := context.Background()
 	testutil.Post(t, st, store.Record{Kind: kinds.Ask, Text: "which env?"})
 	var unbound bytes.Buffer
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "other"}, store.Window{}, &unbound); err != nil || unbound.Len() != 0 {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "other"}, store.Window{}, false, &unbound); err != nil || unbound.Len() != 0 {
 		t.Fatalf("unbound session wrote %q, %v", unbound.String(), err)
 	}
 	if err := st.Bind(ctx, store.PeerKey{Session: "s1"}, "d", true); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1", Source: "compact"}, store.Window{}, &out); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1", Source: "compact"}, store.Window{}, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
@@ -139,7 +139,7 @@ func TestSessionStartRepointsSubscription(t *testing.T) {
 		{"an unrelated session reuses the pid", "s3", recycled, ""},
 	}
 	for _, step := range steps {
-		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, &bytes.Buffer{}); err != nil {
+		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, false, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 		sub, ok, err := st.Subscription(ctx, step.window)
@@ -163,14 +163,14 @@ func TestSessionStartSaysTheSubscriptionCameBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	var back bytes.Buffer
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, &back); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, false, &back); err != nil {
 		t.Fatal(err)
 	}
 	if got := hookContext(t, &back, "SessionStart"); !strings.Contains(got, "subscription back") || !strings.Contains(got, "owner-relay") {
 		t.Fatalf("context = %q, want the reader that came back", got)
 	}
 	var again bytes.Buffer
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, &again); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, false, &again); err != nil {
 		t.Fatal(err)
 	}
 	if got := hookContext(t, &again, "SessionStart"); strings.Contains(got, "subscription back") {
@@ -202,7 +202,7 @@ func TestSessionStartKeepsARegisteredSessionsSubscription(t *testing.T) {
 		{"the cleared session started again", "s2", relaunched, "s2", "s2"},
 	}
 	for _, step := range steps {
-		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, &bytes.Buffer{}); err != nil {
+		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, false, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 		sub, ok, err := st.Subscription(ctx, step.window)
@@ -281,7 +281,7 @@ func TestPostToolUseDeliversEveryKindAddressedToTheLane(t *testing.T) {
 	}
 	out.Reset()
 	testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Hold, To: []string{"lane-x"}, Text: "hold the apply"})
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1", Source: "compact"}, store.Window{}, &out); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1", Source: "compact"}, store.Window{}, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	if got := hookContext(t, &out, "SessionStart"); !strings.Contains(got, "hold root hold the apply") || strings.Contains(got, "open asks") {
@@ -609,13 +609,85 @@ func TestUnsubscribedRootHookDeliversPeerRecordsFromEveryDrive(t *testing.T) {
 			}
 			continue
 		}
-		if !strings.Contains(got, "ask for "+tt.session) || !strings.Contains(got, "no cci channel subscription") || strings.Contains(got, "drive broadcast") {
+		if !strings.Contains(got, "ask for "+tt.session) || !strings.Contains(got, "No cci channel follows this window") || strings.Contains(got, "drive broadcast") {
 			t.Fatalf("%s: PostToolUse context = %q", tt.session, got)
 		}
 		out.Reset()
 		if err := hook.PostToolUse(ctx, st, hook.Payload{SessionID: tt.session, Event: "PostToolUse"}, noWindow, &out); err != nil || out.Len() != 0 {
 			t.Fatalf("%s: second PostToolUse wrote %q, %v", tt.session, out.String(), err)
 		}
+	}
+}
+
+func TestSessionStartSubscribesAChanneledSessionToItsPeerMailAlone(t *testing.T) {
+	st, _ := testutil.Store(t)
+	ctx := context.Background()
+	explicit, kept := store.Window{PID: 401, Started: 1}, store.Window{PID: 402, Started: 1}
+	if _, err := st.Subscribe(ctx, store.Subscription{Session: "s-explicit", Window: explicit, Drive: "d", Reader: "api", Cursor: "channel-s-explicit"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Register(ctx, store.Registration{Subscription: store.Subscription{Alias: "keeper", Session: "s-kept", Drive: "d", Reader: "keeper", Cursor: "keeper"}}); err != nil {
+		t.Fatal(err)
+	}
+	ended := store.Window{PID: 499, Started: 1}
+	if _, err := st.Subscribe(ctx, store.PeerMail("s-ended", ended)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		session   string
+		source    string
+		window    store.Window
+		channeled bool
+		reader    string
+		peerOnly  bool
+	}{
+		{"s-explicit", "startup", explicit, true, "api", false},
+		{"s-kept", "resume", kept, true, "keeper", false},
+		{"s-compacted", "compact", store.Window{PID: 404, Started: 1}, true, "", false},
+		{"s-plain", "startup", store.Window{PID: 403, Started: 1}, false, "", false},
+		{"s-new", "startup", store.Window{PID: 400, Started: 1}, true, "", true},
+	} {
+		var out bytes.Buffer
+		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: tt.session, Source: tt.source}, tt.window, tt.channeled, &out); err != nil {
+			t.Fatal(err)
+		}
+		sub, ok, err := st.Subscription(ctx, tt.window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		announced := strings.Contains(hookContext(t, &out, "SessionStart"), "cci subscribed this window to the records addressed to "+store.PeerAddress(tt.session))
+		switch {
+		case tt.peerOnly && (!ok || !sub.PeerOnly() || !announced):
+			t.Fatalf("%s: subscription %+v %v, announced %v", tt.session, sub, ok, announced)
+		case !tt.peerOnly && tt.reader == "" && ok:
+			t.Fatalf("%s: a window with no cci channel got subscription %+v", tt.session, sub)
+		case !tt.peerOnly && tt.reader != "" && (!ok || sub.Reader != tt.reader || announced):
+			t.Fatalf("%s: subscription %+v %v, announced %v, want reader %s kept", tt.session, sub, ok, announced, tt.reader)
+		}
+	}
+	if _, ok, err := st.Subscription(ctx, ended); err != nil || ok {
+		t.Fatalf("an ended window's peer-only subscription survived a session start: %v %v", ok, err)
+	}
+	peer := testutil.Post(t, st, store.Record{Drive: "cursor-x", Lane: "cursor", Kind: kinds.Ask, Text: "ask for s-new", To: []string{store.PeerAddress("s-new")}})
+	testutil.Post(t, st, store.Record{Drive: "d", Lane: "api", Kind: kinds.State, Text: "drive broadcast"})
+	testutil.Post(t, st, store.Record{Drive: "d", Lane: "api", Kind: kinds.Go, Text: "go root", To: []string{"root"}})
+	sub, _, err := st.Subscription(ctx, store.Window{PID: 400, Started: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Query(ctx, sub.Filter())
+	if err != nil || len(got) != 1 || got[0].Seq != peer.Seq {
+		t.Fatalf("peer-only subscription selects %+v, %v; want only #%d", got, err, peer.Seq)
+	}
+	if err := st.SetCursor(ctx, sub.FloorCursor(), sub.Drive, peer.Seq-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCursor(ctx, sub.Cursor, sub.Drive, peer.Seq); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := hook.PostToolUse(ctx, st, hook.Payload{SessionID: "s-new", Event: "PostToolUse"}, noWindow, &out); err != nil || out.Len() != 0 {
+		t.Fatalf("PostToolUse repeated what the channel sent: %q, %v", out.String(), err)
 	}
 }
 
@@ -906,7 +978,7 @@ func TestTheOpenAskHeaderPrintsOncePerAsk(t *testing.T) {
 		var out bytes.Buffer
 		var err error
 		if event == "SessionStart" {
-			err = hook.SessionStart(ctx, st, p, store.Window{}, &out)
+			err = hook.SessionStart(ctx, st, p, store.Window{}, false, &out)
 		} else {
 			err = hook.PostToolUse(ctx, st, p, noWindow, &out)
 		}
@@ -1073,7 +1145,7 @@ func TestDeliveryRedeliversWhatTheHookNeverAcknowledged(t *testing.T) {
 			testutil.Post(t, st, store.Record{Lane: "lane-b", Kind: kinds.Go, To: []string{"root"}, Text: "deploy it"})
 			run := func(ctx context.Context, w io.Writer) error {
 				if tt.event == "SessionStart" {
-					return hook.SessionStart(ctx, st, p, store.Window{}, w)
+					return hook.SessionStart(ctx, st, p, store.Window{}, false, w)
 				}
 				return hook.PostToolUse(ctx, st, p, noWindow, w)
 			}
@@ -1234,7 +1306,7 @@ func TestSessionStartKeepsTheLaneTheWindowSubscribedAs(t *testing.T) {
 	if err := st.ClaimLane(ctx, store.PeerKey{Session: "s1"}, "d", "owner-relay", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s2", Source: "clear"}, window, &bytes.Buffer{}); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s2", Source: "clear"}, window, false, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if b, ok, err := st.Binding(ctx, store.PeerKey{Session: "s2"}); err != nil || !ok || b.Drive != "d" || b.Lane != "owner-relay" {

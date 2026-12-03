@@ -1810,3 +1810,60 @@ func TestARegisteredSessionsNewChannelReplaysWhatItsCursorMissedOwnerRecordsFirs
 		})
 	}
 }
+
+func TestAPeerMailChannelCarriesPeerRecordsFromEveryDriveAndALaneSubscriptionReplacingItStartsLive(t *testing.T) {
+	st, _ := newStore(t)
+	ctx, stop := context.WithCancel(context.Background())
+	head, err := st.MaxSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Subscribe(ctx, store.PeerMail("s1", window)); err != nil {
+		t.Fatal(err)
+	}
+	seqs := make(chan string, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Stream(ctx, st, window, true, &head, nil, func(_ string, params any) error {
+			if err := hears(ctx, params); err != nil {
+				return err
+			}
+			seqs <- params.(map[string]any)["meta"].(map[string]string)["seq"]
+			return nil
+		})
+	}()
+	defer func() { stop(); <-done }()
+	arrives := func(want store.Record) {
+		t.Helper()
+		select {
+		case got := <-seqs:
+			if got != fmt.Sprint(want.Seq) {
+				t.Fatalf("channel delivered #%s, want #%d %q", got, want.Seq, want.Text)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("channel never delivered #%d %q", want.Seq, want.Text)
+		}
+	}
+	testutil.Post(t, st, store.Record{Drive: "d", Lane: "api", Kind: kinds.State, Text: "a broadcast peer mail leaves out"})
+	arrives(testutil.Post(t, st, store.Record{Drive: "cursor-x", Lane: "cursor", Kind: kinds.Ask, Text: "an ask from another drive", To: []string{store.PeerAddress("s1")}}))
+	if err := st.BindLane(ctx, store.PeerKey{Session: "s1"}, "d", "api", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Subscribe(ctx, store.Subscription{Session: "s1", Window: window, Drive: "d", Reader: "api", Cursor: "channel-s1"}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(interval) {
+		_, ok, err := st.ChannelCarried(ctx, store.PeerKey{Session: "s1"}, store.Binding{Drive: "d", Lane: "api"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the lane subscription that replaced peer mail never started live, so the hook cannot skip what its channel sends")
+		}
+	}
+	arrives(testutil.Post(t, st, store.Record{Drive: "d", Lane: "desk", Kind: kinds.Go, Text: "go for api", To: []string{"api"}}))
+}

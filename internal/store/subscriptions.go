@@ -51,12 +51,26 @@ func DefaultBatch(reader string) []kinds.Kind {
 	return nil
 }
 
+// PeerMail is the subscription SessionStart gives a session that has none:
+// the records addressed to peer:<session> from every drive, and nothing else.
+func PeerMail(session string, w Window) Subscription {
+	return Subscription{Session: session, Window: w, Cursor: "channel-" + session}
+}
+
+func (s Subscription) PeerOnly() bool {
+	return s.Reader == ""
+}
+
 // Filter selects what the channel delivers on arrival: every record addressed
 // to the reader but those of a batch kind, other lanes' broadcasts of its
 // kinds but those it mutes, and the merges and ejections of the pull requests
-// its session claims.
+// its session claims. A peer-only subscription selects its peer mail alone.
 func (s Subscription) Filter() Filter {
-	return Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat}
+	f := Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat}
+	if s.PeerOnly() {
+		f.ClaimedBy = ""
+	}
+	return f
 }
 
 // BatchFilter selects what the channel delivers together, never on arrival:
@@ -112,15 +126,15 @@ func (s *Store) ChannelCarried(ctx context.Context, k PeerKey, b Binding) (Filte
 	if err != nil || !ok {
 		return Filter{}, false, err
 	}
-	floor, ok, err := s.Cursor(ctx, sub.FloorCursor(), b.Drive)
+	floor, ok, err := s.Cursor(ctx, sub.FloorCursor(), sub.Drive)
 	if err != nil || !ok {
 		return Filter{}, false, err
 	}
-	through, _, err := s.Cursor(ctx, sub.Cursor, b.Drive)
+	through, _, err := s.Cursor(ctx, sub.Cursor, sub.Drive)
 	if err != nil {
 		return Filter{}, false, err
 	}
-	sent, _, err := s.Cursor(ctx, sub.SentCursor(), b.Drive)
+	sent, _, err := s.Cursor(ctx, sub.SentCursor(), sub.Drive)
 	if err != nil {
 		return Filter{}, false, err
 	}
@@ -135,10 +149,29 @@ func (s *Store) windowSubscription(ctx context.Context, k PeerKey, b Binding) (S
 		return Subscription{}, false, nil
 	}
 	sub, ok, err := s.SessionSubscription(ctx, k.Session)
-	if err != nil || !ok || sub.Drive != b.Drive || !SameLane(sub.Reader, b.Lane) {
+	if err != nil || !ok || !sub.PeerOnly() && (sub.Drive != b.Drive || !SameLane(sub.Reader, b.Lane)) {
 		return Subscription{}, false, err
 	}
 	return sub, true, nil
+}
+
+// DropEndedPeerMail drops each peer-only subscription whose window alive
+// reports ended, so they stay as few as the windows running.
+func (s *Store) DropEndedPeerMail(alive func(Window) bool) error {
+	return s.lockSubscriptions(func() error {
+		all, err := s.subscriptions()
+		if err != nil {
+			return err
+		}
+		for _, sub := range all {
+			if sub.PeerOnly() && !alive(sub.Window) {
+				if err := s.dropSubscription(sub.Window.PID); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) Subscribe(ctx context.Context, sub Subscription) (Subscription, error) {

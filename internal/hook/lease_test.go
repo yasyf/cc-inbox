@@ -75,7 +75,7 @@ func TestReadNormalizesCursorPayloadAndEnvelopes(t *testing.T) {
 
 	// Unbound Cursor sessionStart still emits env with CCI_SESSION_ID.
 	var startOut bytes.Buffer
-	if err := hook.SessionStart(ctx, st, p, store.Window{}, &startOut); err != nil {
+	if err := hook.SessionStart(ctx, st, p, store.Window{}, false, &startOut); err != nil {
 		t.Fatalf("SessionStart: %v", err)
 	}
 	var startEnv struct {

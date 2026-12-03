@@ -103,8 +103,8 @@ func endTurn(ctx context.Context, st *store.Store, p Payload, b store.Binding, w
 		if p.LiveWait() {
 			return false, nil
 		}
-		_, subscribed, err := st.SessionSubscription(ctx, p.SessionID)
-		if err != nil || subscribed {
+		sub, subscribed, err := st.SessionSubscription(ctx, p.SessionID)
+		if err != nil || subscribed && !sub.PeerOnly() {
 			return false, err
 		}
 	}
