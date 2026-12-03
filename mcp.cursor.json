@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "cci": {
+      "command": "${CURSOR_PLUGIN_ROOT}/plugin/bin/cci",
+      "args": [
+        "mcp-stdio",
+        "--workspace",
+        "${workspaceFolder}"
+      ]
+    }
+  }
+}

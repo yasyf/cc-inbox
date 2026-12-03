@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/yasyf/cc-inbox/cursorcloud"
 	"github.com/yasyf/cc-inbox/internal/daemon"
 	"github.com/yasyf/cc-inbox/internal/importer"
 	"github.com/yasyf/cc-inbox/internal/kinds"
@@ -26,15 +27,21 @@ import (
 )
 
 const (
-	sessionEnv       = "CLAUDE_CODE_SESSION_ID"
-	codexSessionEnv  = "CODEX_THREAD_ID"
-	agentEnv         = "CCI_AGENT_ID"
-	parentSessionEnv = "CCI_PARENT_SESSION"
-	driveEnv         = "CLAUDE_LONG_RUNNING_DRIVE"
-	homeEnv          = "CCI_HOME"
+	cciSessionEnv         = "CCI_SESSION_ID"
+	grokSessionEnv        = "GROK_SESSION_ID"
+	sessionEnv            = "CLAUDE_CODE_SESSION_ID"
+	codexSessionEnv       = "CODEX_THREAD_ID"
+	cursorConversationEnv = "CURSOR_CONVERSATION_ID"
+	cursorAgentSocketEnv  = "CURSOR_AGENT_SOCKET"
+	cursorProjectDirEnv   = "CURSOR_PROJECT_DIR"
+	sessionLeaseEnv       = "CCI_SESSION_LEASE"
+	agentEnv              = "CCI_AGENT_ID"
+	parentSessionEnv      = "CCI_PARENT_SESSION"
+	driveEnv              = "CLAUDE_LONG_RUNNING_DRIVE"
+	homeEnv               = "CCI_HOME"
 )
 
-var errNoPeerSession = errors.New("run this from a Claude Code or Codex session: neither " + sessionEnv + " nor " + codexSessionEnv + " is set")
+var errNoPeerSession = errors.New("run this from a Claude Code, Codex, or Cursor session: neither " + sessionEnv + " nor " + codexSessionEnv + " is set (nor " + cciSessionEnv + ")")
 
 func NewRootCmd() *cobra.Command {
 	root := rootCommand()
@@ -68,6 +75,7 @@ func NewRootCmd() *cobra.Command {
 		newSessionCmd(),
 		newChannelCmd(),
 		newMCPCmd(),
+		newMCPStdioCmd(),
 		newNodeCmd(),
 		newCursorCmd(),
 		newRelayCmd(),
@@ -337,13 +345,43 @@ func parseSince(ctx context.Context, st *store.Store, s string) (int64, time.Tim
 	return 0, time.Time{}, fmt.Errorf("--since %q is not a seq, a duration (90m, 2h, 5d, 1w), a clock time (9:00 AM, 21:30), a date (2026-10-26), or an RFC3339 time", s)
 }
 
-// SelfPeer is the peer address of the Claude Code or Codex session running this process.
+// SelfPeer is the peer address of the Claude Code, Codex, or Cursor session
+// running this process.
 func SelfPeer(ctx context.Context) store.PeerKey {
-	session := cmp.Or(getenv(ctx, sessionEnv), getenv(ctx, codexSessionEnv))
+	session := resolveEnvSession(ctx)
 	if session == "" {
 		return store.PeerKey{}
 	}
 	return store.PeerKey{Session: session, Agent: getenv(ctx, agentEnv)}
+}
+
+func resolveEnvSession(ctx context.Context) string {
+	if s := cmp.Or(
+		getenv(ctx, cciSessionEnv),
+		getenv(ctx, grokSessionEnv),
+		getenv(ctx, sessionEnv),
+		getenv(ctx, codexSessionEnv),
+		getenv(ctx, cursorConversationEnv),
+	); s != "" {
+		return s
+	}
+	if sock := getenv(ctx, cursorAgentSocketEnv); sock != "" {
+		return cursorAgentID(ctx, sock)
+	}
+	return ""
+}
+
+const cursorSocketTimeout = 500 * time.Millisecond
+
+func cursorAgentID(ctx context.Context, sock string) string {
+	queryCtx, cancel := context.WithTimeout(ctx, cursorSocketTimeout)
+	defer cancel()
+	id, err := cursorcloud.AgentID(queryCtx, sock)
+	if err != nil {
+		slog.Debug("cci could not query CURSOR_AGENT_SOCKET", "socket", sock, "err", err)
+		return ""
+	}
+	return id
 }
 
 func withStore(fn func(cmd *cobra.Command, st *store.Store, args []string) error) func(*cobra.Command, []string) error {

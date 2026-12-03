@@ -71,9 +71,9 @@ func Relayed(argv []string) bool {
 		return false
 	}
 	switch argv[1] {
-	case "post", "tail", "grep", "show", "digest", "who", "watch", "channel", "mcp", "window", "embed":
+	case "post", "tail", "grep", "show", "digest", "who", "watch", "channel", "mcp", "mcp-stdio", "window", "embed":
 	case "hook":
-		if len(argv) < 3 || !slices.Contains([]string{"post-tool-use", "stop", "subagent-stop", "task-stop", "prompt"}, argv[2]) {
+		if len(argv) < 3 || !slices.Contains([]string{"post-tool-use", "stop", "subagent-stop", "task-stop", "prompt", "cursor-lease"}, argv[2]) {
 			return false
 		}
 	default:
@@ -222,9 +222,9 @@ func relay(conn io.ReadWriteCloser, request Request, pump *stdinPump, redial fun
 }
 
 // Server reports whether argv runs one of cci's MCP servers, which belong to
-// Claude Code until it closes their stdin.
+// the MCP host until it closes their stdin.
 func Server(argv []string) bool {
-	return len(argv) > 1 && (argv[1] == "channel" || argv[1] == "mcp")
+	return len(argv) > 1 && (argv[1] == "channel" || argv[1] == "mcp" || argv[1] == "mcp-stdio")
 }
 
 func resumable(argv []string) []string {

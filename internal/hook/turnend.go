@@ -2,7 +2,6 @@ package hook
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -130,7 +129,7 @@ func endTurn(ctx context.Context, st *store.Store, p Payload, b store.Binding, w
 	if err := st.SetCursor(ctx, cursor, b.Drive, newest.Seq); err != nil {
 		return false, err
 	}
-	return true, json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": openWork(b, newest, found)})
+	return true, writeStopBlock(w, p.IsCursor(), openWork(b, newest, found))
 }
 
 func openWork(b store.Binding, newest store.Record, found bool) string {
