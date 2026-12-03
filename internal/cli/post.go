@@ -115,11 +115,23 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 	}
 	plan := func(cmd *cobra.Command, st *store.Store, args []string, at time.Time) (postPlan, error) {
 		var (
-			err      error
-			fromPath bool
+			err       error
+			fromPath  bool
+			asked     store.Record
+			peerReply bool
 		)
 		if lane == "" {
-			if lane, err = threadLane(cmd.Context(), st); err != nil {
+			lane, err = threadLane(cmd.Context(), st)
+			if errors.Is(err, errNoLane) {
+				var askErr error
+				if asked, peerReply, askErr = askedOfThisSession(cmd.Context(), st, parsedKind, re, reSeqs); askErr != nil {
+					return postPlan{}, askErr
+				}
+				if peerReply {
+					lane, err = "root", nil
+				}
+			}
+			if err != nil {
 				return postPlan{}, err
 			}
 		}
@@ -206,7 +218,10 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 				return postPlan{}, err
 			}
 		}
-		if r.Drive, err = resolveDrive(cmd.Context(), st, drive); err != nil {
+		if r.Drive, err = resolveDrive(cmd.Context(), st, drive); peerReply && errors.Is(err, store.ErrNoDrive) {
+			r.Drive, err = asked.Drive, nil
+		}
+		if err != nil {
 			return postPlan{}, err
 		}
 		if err := refuseForeignDrive(cmd.Context(), st, drive, r.To); err != nil {
@@ -216,7 +231,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 			return postPlan{}, err
 		}
 		self, window, identityErr := peerIdentity(cmd.Context())
-		binds := getenv(cmd.Context(), unsentEnv) == "" && getenv(cmd.Context(), parentSessionEnv) == "" && identityErr == nil && window.PID != 0 && bindsCaller(cmd.Context(), lane)
+		binds := !peerReply && getenv(cmd.Context(), unsentEnv) == "" && getenv(cmd.Context(), parentSessionEnv) == "" && identityErr == nil && window.PID != 0 && bindsCaller(cmd.Context(), lane)
 		if binds {
 			if lane, err = registeredLane(cmd.Context(), st, self, window, r.Drive, lane); err != nil {
 				return postPlan{}, err
@@ -607,7 +622,7 @@ func readBatch(cmd *cobra.Command, path string) ([]byte, error) {
 	return raw, nil
 }
 
-var errNoLane = errors.New("post needs --lane: this thread is bound to no lane and was spawned with no name, and a post never defaults to root, so the root passes --lane root; after one post with --lane, later posts default to it")
+var errNoLane = errors.New("post needs --lane: this thread is bound to no lane and was spawned with no name, and a post never defaults to root, so the root passes --lane root; after one post with --lane, later posts default to it; an answer or note to a record addressed to this session's peer: address posts as root to its writer")
 
 func threadLane(ctx context.Context, st *store.Store) (string, error) {
 	self := SelfPeer(ctx)
@@ -629,6 +644,33 @@ func threadLane(ctx context.Context, st *store.Store) (string, error) {
 		return "", cmp.Or(err, errNoLane)
 	}
 	return lane, nil
+}
+
+func askedOfThisSession(ctx context.Context, st *store.Store, kind kinds.Kind, re []string, reSeqs []int64) (store.Record, bool, error) {
+	self := SelfPeer(ctx)
+	if self.Session == "" || self.Agent != "" || kind != kinds.Answer && kind != kinds.Note {
+		return store.Record{}, false, nil
+	}
+	seqs := slices.Clone(reSeqs)
+	for _, ref := range re {
+		if seq, err := strconv.ParseInt(strings.TrimPrefix(ref, "#"), 10, 64); err == nil {
+			seqs = append(seqs, seq)
+		}
+	}
+	mine := []string{store.PeerAddress(self.Session), store.PeerAddressOn(st.Self(), self.Session)}
+	for _, seq := range seqs {
+		asked, err := st.Get(ctx, seq)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return store.Record{}, false, err
+		}
+		if slices.ContainsFunc(asked.To, func(t string) bool { return slices.Contains(mine, t) }) {
+			return asked, true, nil
+		}
+	}
+	return store.Record{}, false, nil
 }
 
 func namedLane(ctx context.Context, st *store.Store, self store.PeerKey) (string, error) {

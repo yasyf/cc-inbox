@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An `answer` or `note` whose `--re` names a record addressed to this
+  session's `peer:` address posts as `root` to that record's writer, on the
+  writer's drive when the session is bound to none, so a session woken by a
+  peer ask replies with no `--lane` and the asker hears it. Such a reply binds
+  the session to no drive.
 - Every Claude Code session launched with the cci channel subscribes at
   SessionStart to the records addressed to `peer:<session>` from every drive,
   and nothing else, so an ask a Cursor agent posts with `--report-to
