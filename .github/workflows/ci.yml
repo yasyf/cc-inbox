@@ -131,8 +131,11 @@ jobs:
         if: matrix.suite == 'rest-and-work'
         run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
       - name: Vet
-        if: matrix.suite == 'rest-and-work'
+        if: matrix.suite == 'relay'
         run: go vet ./...
+      - name: Build
+        if: matrix.suite == 'relay'
+        run: go build ./...
       - name: Test (race, inbox)
         if: matrix.suite == 'inbox'
         run: go test -json -race -timeout 20m -skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex" ./internal/inbox
@@ -791,6 +794,7 @@ jobs:
           go test -count=1 -run '^TestSelectedReply|^TestGrepReplyIndex' -v ./internal/store
           CCI_GREP_REPLY_INDEX_ROWS=250000 go test -count=1 -run '^TestGrepReplyIndexProvisioningWithinWriterBudget$' -v ./internal/store
       - name: Build
+        if: matrix.os != 'ubuntu-latest'
         run: go build ./...
       - name: Selected internal sequences, immutable history cost, and current status
         if: env.FULL_CI == 'true'
