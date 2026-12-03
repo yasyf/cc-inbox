@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A root session with no lane and no channel subscription hears the records
+  addressed to `peer:<session>` from every drive on its next tool call,
+  under a line saying none of them wakes it until it runs `cci subscribe`.
+  Its PostToolUse hook used to deliver nothing, so a Cursor agent's
+  `--report-to peer:<session>` ask sat unread until someone pointed at it.
 - `github.Record` makes no record for a check run created already
   `completed`, whose `completed` delivery follows with the conclusion, and keys
   a commit status by its repo, commit, context, state and target URL, so a

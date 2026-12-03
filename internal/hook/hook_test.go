@@ -578,6 +578,47 @@ func TestLaneHookDeliversPeerRecords(t *testing.T) {
 	}
 }
 
+func TestUnsubscribedRootHookDeliversPeerRecordsFromEveryDrive(t *testing.T) {
+	st, _ := testutil.Store(t)
+	ctx := context.Background()
+	if err := st.Bind(ctx, store.PeerKey{Session: "s-bound"}, "d", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Subscribe(ctx, store.Subscription{Session: "s-subscribed", Window: store.Window{PID: 100, Started: 1}, Drive: "d", Reader: "root", Cursor: "channel-s-subscribed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Bind(ctx, store.PeerKey{Session: "s-subscribed"}, "d", true); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Post(t, st, store.Record{Drive: "d", Lane: "api", Kind: kinds.State, Text: "drive broadcast"})
+	for _, session := range []string{"s-unbound", "s-bound", "s-subscribed"} {
+		testutil.Post(t, st, store.Record{Drive: "cursor-" + session, Lane: "cursor", Kind: kinds.Ask, Text: "ask for " + session, To: []string{store.PeerAddress(session)}})
+	}
+	for _, tt := range []struct {
+		session string
+		want    bool
+	}{{"s-unbound", true}, {"s-bound", true}, {"s-subscribed", false}} {
+		var out bytes.Buffer
+		if err := hook.PostToolUse(ctx, st, hook.Payload{SessionID: tt.session, Event: "PostToolUse"}, noWindow, &out); err != nil {
+			t.Fatal(err)
+		}
+		got := out.String()
+		if !tt.want {
+			if got != "" {
+				t.Fatalf("%s: subscribed root's hook wrote %q, which its channel carries", tt.session, got)
+			}
+			continue
+		}
+		if !strings.Contains(got, "ask for "+tt.session) || !strings.Contains(got, "no cci channel subscription") || strings.Contains(got, "drive broadcast") {
+			t.Fatalf("%s: PostToolUse context = %q", tt.session, got)
+		}
+		out.Reset()
+		if err := hook.PostToolUse(ctx, st, hook.Payload{SessionID: tt.session, Event: "PostToolUse"}, noWindow, &out); err != nil || out.Len() != 0 {
+			t.Fatalf("%s: second PostToolUse wrote %q, %v", tt.session, out.String(), err)
+		}
+	}
+}
+
 func TestLaneRebindToAnotherDriveSkipsDeliveredPeerRecords(t *testing.T) {
 	st, _ := testutil.Store(t)
 	ctx := context.Background()
