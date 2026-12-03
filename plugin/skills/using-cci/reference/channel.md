@@ -87,8 +87,9 @@ claim delivers two kinds of record that name the pull request:
 - each `ejected` record on the `trunk` drive, when Trunk takes it out of its
   merge queue
 - each `github` record on the `github` drive, except a check still running
-  (`queued`, `in_progress` or `pending`) and an `edited`, `labeled` or
-  `unlabeled` pull request: a merge, close, reopen, push, draft change, review
+  (`queued`, `in_progress` or `pending`), a check created already `completed`
+  or concluded `skipped`, and an `edited`, `labeled` or `unlabeled` pull
+  request: a merge, close, reopen, push, draft change, review
   or finished check arrives, so poll neither `gh pr view` nor `gh pr checks`
 
 A commit status, such as `buildkite/test`, names a commit rather than a pull
