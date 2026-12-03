@@ -1050,6 +1050,25 @@ func TestClaimWakeRefusesASessionNoChannelReaches(t *testing.T) {
 	}
 }
 
+func TestPostToAFullSessionIDOnAnotherNodeNeedsNoLocalRow(t *testing.T) {
+	t.Setenv("CCI_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, name := range peers.IdentityEnv {
+		t.Setenv(name, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "aaaa1111-root-a")
+	if _, err := run(t, "drive", "use", "drive-a", "--root"); err != nil {
+		t.Fatal(err)
+	}
+	full := "peer:144ffadb3d797d00/839028d5-ab11-4e64-b5ec-0d9ec8752ebb"
+	if out, err := run(t, "post", "--lane", "root", "--kind", "report", "--to", full, "--json", "--text", "gate ok"); err != nil || !strings.Contains(out, `"`+full+`"`) {
+		t.Fatalf("post to a full session id on another node = %q, %v", out, err)
+	}
+	if _, err := run(t, "post", "--lane", "root", "--kind", "report", "--to", "peer:144ffadb3d797d00/839028d5", "--text", "gate ok"); err == nil || !strings.Contains(err.Error(), "no session has that id prefix or name") {
+		t.Fatalf("post to an unknown session prefix on another node: %v", err)
+	}
+}
+
 func TestPostToPeerAcrossDrives(t *testing.T) {
 	t.Setenv("CCI_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
