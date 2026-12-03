@@ -17,6 +17,7 @@ import (
 )
 
 func TestGrepMatchesPagedOutput(t *testing.T) {
+	t.Parallel()
 	st, _ := testutil.Store(t)
 	ctx := context.Background()
 	history := make([]store.Ingestion, 0, 1005)
@@ -122,12 +123,14 @@ func pagedGrep(ctx context.Context, st *store.Store, f store.Filter, pattern *re
 }
 
 func TestGrepPreservesReadErrorOutput(t *testing.T) {
+	t.Parallel()
 	for _, asJSON := range []bool{false, true} {
 		for _, annotationError := range []bool{false, true} {
 			if asJSON && annotationError {
 				continue
 			}
 			t.Run(fmt.Sprintf("json=%t/annotation_error=%t", asJSON, annotationError), func(t *testing.T) {
+				t.Parallel()
 				st, _ := testutil.Store(t)
 				ctx := context.Background()
 				history := make([]store.Ingestion, 0, 1005)
@@ -206,6 +209,7 @@ SELECT 'd', 'reviewer', 'note', n, 'REVIEW history ' || n, 'post', 'history-' ||
 }
 
 func TestGrepReplyMetadataErrorAttribution(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		set       string
@@ -224,6 +228,7 @@ func TestGrepReplyMetadataErrorAttribution(t *testing.T) {
 		{"malformed JSON first page owner", "re = 1000, also_resolves = '['", 0, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			st, _ := testutil.Store(t)
 			ctx := context.Background()
 			db, err := sql.Open("sqlite", filepath.Join(st.HomeDir(), store.DBFile))

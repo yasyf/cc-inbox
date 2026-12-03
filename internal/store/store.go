@@ -884,7 +884,7 @@ func (s *Store) post(ctx context.Context, tx *sql.Tx, r Record, ttl time.Duratio
 		err = sql.ErrNoRows
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT seq FROM records t WHERE hash = ? AND at >= ? AND origin = ?
+		err = txQueryRow(ctx, tx, `SELECT seq FROM records t WHERE hash = ? AND at >= ? AND origin = ?
 AND NOT EXISTS (SELECT 1 FROM records c WHERE c.resolves = t.seq AND c.resolves != 0)
 AND NOT EXISTS (SELECT 1 FROM record_also_resolves a WHERE a.target = t.seq)
 ORDER BY seq DESC LIMIT 1`,
@@ -932,10 +932,13 @@ func (s *Store) ingest(ctx context.Context, items []Ingestion) (int, error) {
 		return 0, fmt.Errorf("begin ingest: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	ctx, closeStmts := withTxStmts(ctx, tx)
+	defer closeStmts()
 	inserted, err := s.ingestPage(ctx, tx, items)
 	if err != nil {
 		return 0, err
 	}
+	closeStmts()
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit ingest: %w", err)
 	}
@@ -954,7 +957,7 @@ func (s *Store) ingestPage(ctx context.Context, tx *sql.Tx, items []Ingestion) (
 		}
 		r := it.Record
 		r.ExpiresAt = expiry(r, 0)
-		res, err := tx.ExecContext(ctx, insertSQL+" ON CONFLICT DO NOTHING", s.args(r, Hash(r), &it.LineHash)...)
+		res, err := txExec(ctx, tx, insertSQL+" ON CONFLICT DO NOTHING", s.args(r, Hash(r), &it.LineHash)...)
 		if err != nil {
 			return 0, fmt.Errorf("ingest record: %w", err)
 		}
@@ -998,11 +1001,14 @@ func (s *Store) reparse(ctx context.Context, items []Ingestion, fresh bool, done
 		return 0, fmt.Errorf("begin reparse: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	ctx, closeStmts := withTxStmts(ctx, tx)
+	defer closeStmts()
 	progress := *done
 	n, err := s.reparsePage(ctx, tx, items, fresh, &progress)
 	if err != nil {
 		return 0, err
 	}
+	closeStmts()
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit reparse: %w", err)
 	}
@@ -1048,7 +1054,7 @@ func (s *Store) reparsePage(ctx context.Context, tx *sql.Tx, items []Ingestion, 
 			continue
 		}
 		r.ExpiresAt = expiry(r, 0)
-		res, err := tx.ExecContext(ctx, insertSQL+" ON CONFLICT DO NOTHING", s.args(r, Hash(r), &it.LineHash)...)
+		res, err := txExec(ctx, tx, insertSQL+" ON CONFLICT DO NOTHING", s.args(r, Hash(r), &it.LineHash)...)
 		if err != nil {
 			return 0, fmt.Errorf("reparse record: %w", err)
 		}
@@ -1062,7 +1068,7 @@ func (s *Store) reparsePage(ctx context.Context, tx *sql.Tx, items []Ingestion, 
 }
 
 func consume(ctx context.Context, tx *sql.Tx, lineHash string) (bool, error) {
-	res, err := tx.ExecContext(ctx, "INSERT INTO lines (hash) VALUES (?) ON CONFLICT DO NOTHING", lineHash)
+	res, err := txExec(ctx, tx, "INSERT INTO lines (hash) VALUES (?) ON CONFLICT DO NOTHING", lineHash)
 	if err != nil {
 		return false, fmt.Errorf("record consumed line: %w", err)
 	}
@@ -1108,8 +1114,64 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+type txStmtsKey struct{}
+
+type txStmts struct {
+	tx    *sql.Tx
+	stmts map[string]*sql.Stmt
+}
+
+func withTxStmts(ctx context.Context, tx *sql.Tx) (context.Context, func()) {
+	c := &txStmts{tx: tx}
+	return context.WithValue(ctx, txStmtsKey{}, c), c.close
+}
+
+func (c *txStmts) close() {
+	for query, stmt := range c.stmts {
+		_ = stmt.Close()
+		delete(c.stmts, query)
+	}
+}
+
+func (c *txStmts) prepare(ctx context.Context, query string) (*sql.Stmt, error) {
+	if stmt := c.stmts[query]; stmt != nil {
+		return stmt, nil
+	}
+	stmt, err := c.tx.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	if c.stmts == nil {
+		c.stmts = make(map[string]*sql.Stmt, 4)
+	}
+	c.stmts[query] = stmt
+	return stmt, nil
+}
+
+func txExec(ctx context.Context, x execer, query string, args ...any) (sql.Result, error) {
+	if tx, ok := x.(*sql.Tx); ok {
+		if c, ok := ctx.Value(txStmtsKey{}).(*txStmts); ok && c.tx == tx {
+			stmt, err := c.prepare(ctx, query)
+			if err != nil {
+				return nil, err
+			}
+			return stmt.ExecContext(ctx, args...)
+		}
+	}
+	return x.ExecContext(ctx, query, args...)
+}
+
+func txQueryRow(ctx context.Context, tx *sql.Tx, query string, args ...any) *sql.Row {
+	if c, ok := ctx.Value(txStmtsKey{}).(*txStmts); ok && c.tx == tx {
+		if stmt, err := c.prepare(ctx, query); err == nil {
+			return stmt.QueryRowContext(ctx, args...)
+		}
+	}
+	return tx.QueryRowContext(ctx, query, args...)
+}
+
 func (s *Store) insert(ctx context.Context, x execer, r Record, hash string, lineHash *string) (int64, error) {
-	res, err := x.ExecContext(ctx, insertSQL, s.args(r, hash, lineHash)...)
+	res, err := txExec(ctx, x, insertSQL, s.args(r, hash, lineHash)...)
 	if err != nil {
 		return 0, fmt.Errorf("insert record: %w", err)
 	}

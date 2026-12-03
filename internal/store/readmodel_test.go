@@ -286,13 +286,16 @@ func TestReadModelReadsItsOwnWrites(t *testing.T) {
 }
 
 func TestReadModelKeepsItsCapWithEveryTextInItsFile(t *testing.T) {
+	t.Parallel()
 	st, clock := testutil.Store(t)
 	first := testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Note, Text: "first"})
 	clock.Advance(37 * time.Hour)
 	text := strings.Repeat("x", 390)
-	for i := range 2000 {
-		testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Note, Text: fmt.Sprint(i, text)})
+	batch := make([]store.Record, 2000)
+	for i := range batch {
+		batch[i] = store.Record{Lane: "root", Kind: kinds.Note, Text: fmt.Sprint(i, text)}
 	}
+	testutil.PostAll(t, st, batch)
 	const limit = 512 << 10
 	model, err := st.BuildReadModelUnder(t.Context(), noPace, limit)
 	if err != nil {
@@ -567,6 +570,7 @@ func TestReadModelDeclinesAPRPastThirtyTwoBits(t *testing.T) {
 }
 
 func TestReadModelReadsItsOwnWritesUnderLoad(t *testing.T) {
+	t.Parallel()
 	st, _ := testutil.Store(t)
 	readModelFixture(t, st)
 	model, err := st.BuildReadModelUnder(t.Context(), noPace, 1<<20)

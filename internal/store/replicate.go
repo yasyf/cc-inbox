@@ -254,10 +254,13 @@ func (s *Store) Apply(ctx context.Context, rows []Row, receipt *Receipt) (Applie
 		return Applied{}, fmt.Errorf("begin apply: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	ctx, closeStmts := withTxStmts(ctx, tx)
+	defer closeStmts()
 	a, err := s.applyRows(ctx, tx, rows, receipt)
 	if err != nil {
 		return Applied{}, err
 	}
+	closeStmts()
 	if err := tx.Commit(); err != nil {
 		return Applied{}, fmt.Errorf("commit apply: %w", err)
 	}
@@ -309,11 +312,14 @@ func (s *Store) settle(ctx context.Context, waiting []Pointer, gone map[Pointer]
 		return nil, fmt.Errorf("begin settle: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	ctx, closeStmts := withTxStmts(ctx, tx)
+	defer closeStmts()
 	settled := *a
 	waiting, err = s.settlePage(ctx, tx, waiting, gone, &settled)
 	if err != nil {
 		return nil, err
 	}
+	closeStmts()
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit settle: %w", err)
 	}
@@ -382,6 +388,8 @@ func (s *Store) Backfill(ctx context.Context, rows []Row, moves []CursorMove) (A
 		return Applied{}, fmt.Errorf("begin apply: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	ctx, closeStmts := withTxStmts(ctx, tx)
+	defer closeStmts()
 	a, span, err := s.backfillRows(ctx, tx, rows)
 	if err != nil {
 		return Applied{}, err
@@ -389,6 +397,7 @@ func (s *Store) Backfill(ctx context.Context, rows []Row, moves []CursorMove) (A
 	if _, err := s.write(ctx, tx, Write{Cursors: append(moves, span...)}); err != nil {
 		return Applied{}, err
 	}
+	closeStmts()
 	if err := tx.Commit(); err != nil {
 		return Applied{}, fmt.Errorf("commit apply: %w", err)
 	}
@@ -462,7 +471,7 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, row Row, a *Applied, rele
 		return nil
 	}
 	var known int
-	if err := tx.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM records WHERE origin = ? AND origin_seq = ?) + (SELECT COUNT(*) FROM pending WHERE origin = ? AND origin_seq = ?) + (SELECT COUNT(*) FROM aliases WHERE origin = ? AND origin_seq = ?) + (SELECT COUNT(*) FROM folded WHERE origin = ? AND origin_seq = ?)",
+	if err := txQueryRow(ctx, tx, "SELECT (SELECT COUNT(*) FROM records WHERE origin = ? AND origin_seq = ?) + (SELECT COUNT(*) FROM pending WHERE origin = ? AND origin_seq = ?) + (SELECT COUNT(*) FROM aliases WHERE origin = ? AND origin_seq = ?) + (SELECT COUNT(*) FROM folded WHERE origin = ? AND origin_seq = ?)",
 		row.Origin, row.OriginSeq, row.Origin, row.OriginSeq, row.Origin, row.OriginSeq, row.Origin, row.OriginSeq).Scan(&known); err != nil {
 		return fmt.Errorf("apply %s/%d: %w", row.Origin, row.OriginSeq, err)
 	}

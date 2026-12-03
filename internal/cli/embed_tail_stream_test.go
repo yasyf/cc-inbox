@@ -13,9 +13,11 @@ import (
 
 func TestEmbedTailToWritesWhatTheEncoderWrites(t *testing.T) {
 	st, _ := testutil.Store(t)
-	for i := range embedPageRows + 3 {
-		testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Ask, To: []string{"worker"}, Text: fmt.Sprintf("<%d> & more", i)})
+	batch := make([]store.Record, embedPageRows+3)
+	for i := range batch {
+		batch[i] = store.Record{Lane: "root", Kind: kinds.Ask, To: []string{"worker"}, Text: fmt.Sprintf("<%d> & more", i)}
 	}
+	testutil.PostAll(t, st, batch)
 	for _, tt := range []struct {
 		name string
 		call EmbedCall

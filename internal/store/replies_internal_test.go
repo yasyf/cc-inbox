@@ -52,19 +52,24 @@ func TestRepliesSelectionExceedsVariableLimit(t *testing.T) {
 }
 
 func TestAReplyResolvingManyRecordsJoinsOnlyTheSelectedOnes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	blockers := make([]int64, 300)
-	for i := range blockers {
-		r, _, err := st.Post(ctx, Record{Drive: "d", Lane: "runner", Kind: kinds.Blocker, Text: "red build " + strconv.Itoa(i)}, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		blockers[i] = r.Seq
+	batch := make([]Record, 300)
+	for i := range batch {
+		batch[i] = Record{Drive: "d", Lane: "runner", Kind: kinds.Blocker, Text: "red build " + strconv.Itoa(i)}
+	}
+	posted, err := st.PostAll(ctx, nil, batch, 0, st.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockers := make([]int64, len(posted))
+	for i, p := range posted {
+		blockers[i] = p.Record.Seq
 	}
 	sweep, _, err := st.Post(ctx, Record{Drive: "d", Lane: "runner", Kind: kinds.Note, Text: "all stale", Resolves: blockers[0], AlsoResolves: blockers[1:]}, 0)
 	if err != nil {

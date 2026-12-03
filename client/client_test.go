@@ -133,14 +133,33 @@ func TestAReplyNamesTheRecordItAnswers(t *testing.T) {
 }
 
 func TestATailReadsPastOnePageFromItsCursor(t *testing.T) {
-	t.Setenv("CCI_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
 	const posted = 503
-	var first int64
-	for i := range posted {
-		stored := post(t, client.Draft{Drive: "d", Lane: "lane-7", Kind: "lr.note", Text: fmt.Sprintf("note %d", i), To: []string{"supervisor"}, Body: json.RawMessage(`{"text":"note"}`)})
-		if i == 0 {
-			first = stored.Seq
+	first := post(t, client.Draft{Drive: "d", Lane: "lane-7", Kind: "lr.note", Text: "note 0", To: []string{"supervisor"}, Body: json.RawMessage(`{"text":"note"}`)}).Seq
+	st, err := store.Open(context.Background(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := make([]store.Record, 0, posted-1)
+	for i := 1; i < posted; i++ {
+		batch = append(batch, store.Record{
+			Drive: "d",
+			Lane:  "lane-7",
+			Kind:  kinds.Kind("lr.note"),
+			Text:  fmt.Sprintf("note %d", i),
+			To:    []string{"supervisor"},
+			Body:  json.RawMessage(`{"text":"note"}`),
+		})
+	}
+	for start := 0; start < len(batch); start += 250 {
+		end := min(start+250, len(batch))
+		if _, err := st.PostAll(context.Background(), nil, batch[start:end], 0, st.Now()); err != nil {
+			t.Fatal(err)
 		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	all, err := client.Tail(context.Background(), client.Query{Drive: "d", Kinds: []string{"lr.note"}})

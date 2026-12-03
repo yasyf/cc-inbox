@@ -10,11 +10,19 @@ import (
 )
 
 func TestOpenToSelectedClosureMatchesAllAddressedOpeners(t *testing.T) {
+	t.Parallel()
 	st, _ := openStore(t)
 	ctx := t.Context()
 	ks := []kinds.Kind{kinds.Ask, kinds.Blocked, kinds.Decide}
-	for i := range 1001 {
-		selectedPost(t, st, Record{Kind: kinds.Ask, Text: fmt.Sprint(i), To: []string{"api"}, Topic: fmt.Sprintf("topic-%d", i)})
+	batch := make([]Record, 1001)
+	for i := range batch {
+		batch[i] = Record{Drive: "d", Lane: "worker", Kind: kinds.Ask, Text: fmt.Sprint(i), To: []string{"api"}, Topic: fmt.Sprintf("topic-%d", i)}
+	}
+	for start := 0; start < len(batch); start += 250 {
+		end := min(start+250, len(batch))
+		if _, err := st.PostAll(ctx, nil, batch[start:end], 0, st.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	selectedPost(t, st, Record{Lane: "api", Kind: kinds.Answer, Text: "answer", Re: 1})
 	selectedPost(t, st, Record{Lane: "api", Kind: kinds.Answer, Text: "topic", Topic: "topic-1"})
@@ -42,9 +50,11 @@ func TestOpenToSelectedClosureMatchesAllAddressedOpeners(t *testing.T) {
 }
 
 func TestOpenToSelectedErrorsAndUnrelatedPrivateCorruption(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"refs", "fields", "recipients", "also_resolves"} {
 		for _, scope := range []string{"unrelated", "closer", "opener"} {
 			t.Run(field+"/"+scope, func(t *testing.T) {
+				t.Parallel()
 				st, _ := openStore(t)
 				ctx := t.Context()
 				opener := selectedPost(t, st, Record{Kind: kinds.Ask, Text: "selected", To: []string{"api"}})

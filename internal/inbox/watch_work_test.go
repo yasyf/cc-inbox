@@ -17,9 +17,11 @@ import (
 )
 
 func TestWatchUnchangedPollWork(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{32, 10000} {
 		for _, drive := range []string{"d", "foreign"} {
 			t.Run(fmt.Sprintf("%d/%s", count, drive), func(t *testing.T) {
+				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					st, clock := testutil.Store(t)
 					db, err := sql.Open("sqlite", "file:"+filepath.Join(st.HomeDir(), store.DBFile))

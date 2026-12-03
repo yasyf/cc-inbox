@@ -15,8 +15,10 @@ import (
 var historyCounterID atomic.Uint64
 
 func TestBindLaneExistingCursorDoesNotReadRecordHistory(t *testing.T) {
+	t.Parallel()
 	for _, history := range []int{64, 4096} {
 		t.Run(fmt.Sprint(history), func(t *testing.T) {
+			t.Parallel()
 			var reads atomic.Int64
 			function := fmt.Sprintf("cci_history_at_%d", historyCounterID.Add(1))
 			if err := sqlite.RegisterScalarFunction(function, 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {

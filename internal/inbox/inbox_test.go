@@ -199,11 +199,17 @@ func TestJSONTailNamesWhatItsBudgetCut(t *testing.T) {
 }
 
 func TestWindowTailKeepsTheNewestRecordsItsBudgetHolds(t *testing.T) {
+	t.Parallel()
 	st, c := testutil.Store(t)
 	ctx := context.Background()
 	start := c.Now()
-	for i := range 1200 {
-		testutil.Post(t, st, store.Record{Kind: kinds.State, Text: fmt.Sprintf("step %04d %s", i, strings.Repeat("x", 80))})
+	const total, chunk = 1200, 100
+	for base := 0; base < total; base += chunk {
+		batch := make([]store.Record, chunk)
+		for i := range chunk {
+			batch[i] = store.Record{Kind: kinds.State, Text: fmt.Sprintf("step %04d %s", base+i, strings.Repeat("x", 80))}
+		}
+		testutil.PostAll(t, st, batch)
 		c.Advance(time.Second)
 	}
 	window := store.Filter{Drive: "d", Since: start}
@@ -239,10 +245,13 @@ func TestWindowTailKeepsTheNewestRecordsItsBudgetHolds(t *testing.T) {
 }
 
 func TestTailReadsEveryRecordItsBudgetHoldsPastOnePage(t *testing.T) {
+	t.Parallel()
 	st, _ := testutil.Store(t)
-	for i := range 1200 {
-		testutil.Post(t, st, store.Record{Kind: kinds.State, Text: fmt.Sprintf("step %04d", i)})
+	batch := make([]store.Record, 1200)
+	for i := range batch {
+		batch[i] = store.Record{Kind: kinds.State, Text: fmt.Sprintf("step %04d", i)}
 	}
+	testutil.PostAll(t, st, batch)
 	for _, asJSON := range []bool{false, true} {
 		var out, notes bytes.Buffer
 		res, err := inbox.Tail(context.Background(), st, inbox.TailOptions{Filter: store.Filter{Drive: "d"}, Budget: 4_000_000, JSON: asJSON, Notes: &notes}, &out)

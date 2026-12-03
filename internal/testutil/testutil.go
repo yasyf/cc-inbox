@@ -58,6 +58,35 @@ func Post(t *testing.T, st *store.Store, r store.Record) store.Record {
 	return got
 }
 
+// PostAll inserts records in bounded PostAll transactions using the same
+// default drive and lane as Post.
+func PostAll(t *testing.T, st *store.Store, records []store.Record) []store.Record {
+	t.Helper()
+	const batch = 250
+	out := make([]store.Record, 0, len(records))
+	for start := 0; start < len(records); start += batch {
+		end := min(start+batch, len(records))
+		chunk := make([]store.Record, end-start)
+		for i, r := range records[start:end] {
+			if r.Drive == "" {
+				r.Drive = "d"
+			}
+			if r.Lane == "" {
+				r.Lane = "lane-a"
+			}
+			chunk[i] = r
+		}
+		posted, err := st.PostAll(context.Background(), nil, chunk, 0, st.Now())
+		if err != nil {
+			t.Fatalf("PostAll(%d..%d) error = %v", start, end, err)
+		}
+		for _, p := range posted {
+			out = append(out, p.Record)
+		}
+	}
+	return out
+}
+
 func VariableLimit(ctx context.Context, t *testing.T, st *store.Store) int {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(st.HomeDir(), "inbox.db")+"?_pragma=busy_timeout(10000)")
