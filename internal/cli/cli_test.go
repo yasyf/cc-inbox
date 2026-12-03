@@ -1894,6 +1894,46 @@ func TestPostDefaultsOnlyToABoundLaneNeverToRoot(t *testing.T) {
 	}
 }
 
+func TestAnUnboundSessionAnswersAnAskToItsPeerAddressAsRootToTheAsker(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CCI_AGENT_ID", "")
+	t.Setenv("CLAUDE_LONG_RUNNING_DRIVE", "")
+	st, err := store.Open(context.Background(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask, _, err := st.Post(context.Background(), store.Record{Drive: "cursor-x", Lane: "cursor", Kind: kinds.Ask, Text: "which pull request?", To: []string{store.PeerAddress("woken-session")}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := st.Post(context.Background(), store.Record{Drive: "cursor-x", Lane: "cursor", Kind: kinds.Ask, Text: "for someone else", To: []string{store.PeerAddress("other-session")}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "woken-session")
+	for _, kind := range []string{"answer", "note"} {
+		out, err := run(t, "post", "--json", "--kind", kind, "--re", strconv.FormatInt(ask.Seq, 10), "--text", "pull request 62634")
+		var r struct {
+			Lane  string   `json:"lane"`
+			Drive string   `json:"drive"`
+			To    []string `json:"to"`
+		}
+		if err != nil || json.Unmarshal([]byte(out), &r) != nil || r.Lane != "root" || r.Drive != "cursor-x" || !slices.Equal(r.To, []string{"cursor"}) {
+			t.Fatalf("%s to #%d = %q, %v; want lane root on cursor-x to cursor", kind, ask.Seq, out, err)
+		}
+	}
+	for _, tt := range []struct {
+		kind string
+		re   int64
+	}{{"go", ask.Seq}, {"answer", other.Seq}} {
+		if out, err := run(t, "post", "--json", "--kind", tt.kind, "--re", strconv.FormatInt(tt.re, 10), "--text", "not a peer reply"); err == nil || !strings.Contains(err.Error(), "post needs --lane") {
+			t.Fatalf("%s to #%d = %q, %v; want a refusal naming --lane", tt.kind, tt.re, out, err)
+		}
+	}
+}
+
 func TestALanesOwnReaderTailAdvancesItsHookDelivery(t *testing.T) {
 	t.Setenv("CCI_AGENT_ID", "")
 	home := t.TempDir()
