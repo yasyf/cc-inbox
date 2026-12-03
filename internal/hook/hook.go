@@ -37,9 +37,12 @@ var askKinds = []kinds.Kind{kinds.Ask, kinds.Decide, kinds.Blocker}
 
 type Payload struct {
 	SessionID       string            `json:"session_id"`
+	ConversationID  string            `json:"conversation_id"`
 	AgentID         string            `json:"agent_id"`
 	TranscriptPath  string            `json:"transcript_path"`
 	Cwd             string            `json:"cwd"`
+	WorkspaceRoots  []string          `json:"workspace_roots"`
+	CursorVersion   string            `json:"cursor_version"`
 	Event           string            `json:"hook_event_name"`
 	Source          string            `json:"source"`
 	Prompt          string            `json:"prompt"`
@@ -49,6 +52,11 @@ type Payload struct {
 	Error           string            `json:"error"`
 	BackgroundTasks []json.RawMessage `json:"background_tasks"`
 	SessionCrons    []json.RawMessage `json:"session_crons"`
+}
+
+// IsCursor reports whether the hook payload came from Cursor IDE or CLI.
+func (p Payload) IsCursor() bool {
+	return p.CursorVersion != "" || p.ConversationID != "" || len(p.WorkspaceRoots) > 0
 }
 
 // LiveWait reports whether a task or cron the harness tracks will wake this
@@ -118,6 +126,12 @@ func Read(r io.Reader) (Payload, error) {
 	if err := json.NewDecoder(r).Decode(&p); err != nil {
 		return Payload{}, fmt.Errorf("decode hook payload: %w", err)
 	}
+	if p.SessionID == "" && p.ConversationID != "" {
+		p.SessionID = p.ConversationID
+	}
+	if p.Cwd == "" && len(p.WorkspaceRoots) > 0 {
+		p.Cwd = p.WorkspaceRoots[0]
+	}
 	return p, nil
 }
 
@@ -138,12 +152,15 @@ func SessionStart(ctx context.Context, st *store.Store, p Payload, window store.
 	}
 	if !ok {
 		if note == "" {
+			if p.IsCursor() && p.SessionID != "" {
+				return writeContext(w, p, "SessionStart", "")
+			}
 			return nil
 		}
-		return additionalContext(w, "SessionStart", note)
+		return writeContext(w, p, "SessionStart", note)
 	}
 	if b.Lane != "" {
-		return deliver(ctx, st, p.Key(), b, "SessionStart", true, note, w)
+		return deliver(ctx, st, p, b, "SessionStart", true, note, w)
 	}
 	var out bytes.Buffer
 	out.WriteString(note)
@@ -157,7 +174,7 @@ func SessionStart(ctx context.Context, st *store.Store, p Payload, window store.
 	if err != nil {
 		return err
 	}
-	return acknowledge(ctx, st, w, "SessionStart", out.String(), res.Ack)
+	return acknowledge(ctx, st, w, p, "SessionStart", out.String(), res.Ack)
 }
 
 // repoint moves the session's subscription onto this window and returns the line
@@ -233,9 +250,9 @@ func PostToolUseNoted(ctx context.Context, st *store.Store, p Payload, note stri
 	case err != nil:
 		return err
 	case ok && b.Lane != "":
-		return deliver(ctx, st, p.Key(), b, p.Event, false, note, w)
+		return deliver(ctx, st, p, b, p.Event, false, note, w)
 	case p.AgentID != "":
-		return deliver(ctx, st, p.Key(), store.Binding{}, p.Event, false, "", w)
+		return deliver(ctx, st, p, store.Binding{}, p.Event, false, "", w)
 	}
 	return nil
 }
@@ -321,7 +338,8 @@ func SubagentStop(ctx context.Context, st *store.Store, p Payload, w io.Writer) 
 	return st.Retire(ctx, p.Key())
 }
 
-func deliver(ctx context.Context, st *store.Store, k store.PeerKey, b store.Binding, event string, relist bool, note string, w io.Writer) error {
+func deliver(ctx context.Context, st *store.Store, p Payload, b store.Binding, event string, relist bool, note string, w io.Writer) error {
+	k := p.Key()
 	var tail bytes.Buffer
 	tail.WriteString("cci records addressed to " + cmp.Or(b.Lane, store.PeerAddress(k.String())) + "; act on each:\n")
 	f, err := st.WindowMail(ctx, k, b)
@@ -344,8 +362,8 @@ func deliver(ctx context.Context, st *store.Store, k store.PeerKey, b store.Bind
 		if relist {
 			res.Ack = append(res.Ack, store.CursorMove{Name: openAsksCursor(k), Drive: b.Drive, Seq: -1, Exact: true})
 		}
-		if note != "" {
-			return acknowledge(ctx, st, w, event, note, res.Ack)
+		if note != "" || (p.IsCursor() && event == "SessionStart" && p.SessionID != "") {
+			return acknowledge(ctx, st, w, p, event, note, res.Ack)
 		}
 		return st.MoveCursors(ctx, res.Ack)
 	}
@@ -364,11 +382,11 @@ func deliver(ctx context.Context, st *store.Store, k store.PeerKey, b store.Bind
 		ack = append(ack, listed...)
 	}
 	_, _ = tail.WriteTo(&out)
-	return acknowledge(ctx, st, w, event, out.String(), ack)
+	return acknowledge(ctx, st, w, p, event, out.String(), ack)
 }
 
-func acknowledge(ctx context.Context, st *store.Store, w io.Writer, event, text string, ack []store.CursorMove) error {
-	if err := additionalContext(w, event, text); err != nil {
+func acknowledge(ctx context.Context, st *store.Store, w io.Writer, p Payload, event, text string, ack []store.CursorMove) error {
+	if err := writeContext(w, p, event, text); err != nil {
 		return err
 	}
 	return st.MoveCursors(ctx, ack)
@@ -499,10 +517,34 @@ func nudgeOverdue(ctx context.Context, st *store.Store, p Payload, b store.Bindi
 	if len(late) > 1 {
 		reason += fmt.Sprintf(" %d older overdue asks also wait.", len(late)-1)
 	}
-	if err := json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason}); err != nil {
+	if err := writeStopBlock(w, p.IsCursor(), reason); err != nil {
 		return false, err
 	}
 	return true, st.SetCursor(ctx, cursor, b.Drive, newest.Seq)
+}
+
+func writeStopBlock(w io.Writer, cursor bool, reason string) error {
+	if cursor {
+		return json.NewEncoder(w).Encode(map[string]string{"followup_message": reason})
+	}
+	return json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
+}
+
+func writeContext(w io.Writer, p Payload, event, text string) error {
+	if p.IsCursor() {
+		out := map[string]any{}
+		if text != "" {
+			out["additional_context"] = text
+		}
+		if (event == "SessionStart" || event == "sessionStart") && p.SessionID != "" {
+			out["env"] = map[string]string{"CCI_SESSION_ID": p.SessionID}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return json.NewEncoder(w).Encode(out)
+	}
+	return additionalContext(w, event, text)
 }
 
 func additionalContext(w io.Writer, event, text string) error {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -229,6 +230,7 @@ func newHookCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				recordCursorLease(cmd.Context(), st, p)
 				window, windowErr := thisWindow(cmd.Context())
 				if err := hook.SessionStart(cmd.Context(), st, p, window, cmd.OutOrStdout()); err != nil {
 					return err
@@ -247,12 +249,36 @@ func newHookCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				recordCursorLease(cmd.Context(), st, p)
 				window, err := thisWindow(cmd.Context())
-				if err != nil {
+				if err != nil && !p.IsCursor() {
 					return err
 				}
 				_, err = peers.Announce(cmd.Context(), st, peers.Options{Session: p.SessionID, Window: window, Cwd: p.Cwd})
 				return err
+			}),
+		},
+		&cobra.Command{
+			Use:  "cursor-lease",
+			Args: cobra.NoArgs,
+			RunE: withHookStore(hookRunBudget, func(cmd *cobra.Command, st *store.Store, _ []string) error {
+				p, err := hook.Read(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				if p.SessionID == "" || p.Cwd == "" {
+					return nil
+				}
+				recordCursorLease(cmd.Context(), st, p)
+				if _, err := peers.Announce(cmd.Context(), st, peers.Options{Session: p.SessionID, Cwd: p.Cwd}); err != nil {
+					slog.Debug("cci cursor-lease announce failed", "session", p.SessionID, "err", err)
+				}
+				if p.Event == "sessionStart" || p.Event == "SessionStart" {
+					return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{
+						"env": map[string]string{cciSessionEnv: p.SessionID},
+					})
+				}
+				return nil
 			}),
 		},
 		&cobra.Command{
@@ -263,6 +289,7 @@ func newHookCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				recordCursorLease(cmd.Context(), st, p)
 				return hook.PostToolUse(cmd.Context(), st, p, func() (store.Window, error) { return thisWindow(cmd.Context()) }, cmd.OutOrStdout())
 			}),
 		},
@@ -274,6 +301,7 @@ func newHookCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				recordCursorLease(cmd.Context(), st, p)
 				return hook.Stop(cmd.Context(), st, p, cmd.OutOrStdout())
 			}),
 		},
@@ -412,8 +440,31 @@ func prompt(ctx context.Context, p hook.Payload, at time.Time) error {
 		}
 		return err
 	}
+	recordCursorLease(ctx, st, p)
 	if err := hook.DrainPrompts(ctx, st); err != nil {
 		slog.Debug("cci prompt hook left kept prompts for the daemon", "err", err)
 	}
 	return nil
+}
+
+func recordCursorLease(ctx context.Context, st *store.Store, p hook.Payload) {
+	if !p.IsCursor() || p.SessionID == "" || p.Cwd == "" {
+		return
+	}
+	home := st.HomeDir()
+	if home == "" {
+		return
+	}
+	lease := hook.Lease{
+		SessionID: p.SessionID,
+		Workspace: p.Cwd,
+		UpdatedAt: st.Now(),
+	}
+	if b, ok, err := st.Binding(ctx, p.Key()); err == nil && ok {
+		lease.Drive = b.Drive
+		lease.Lane = b.Lane
+	}
+	if err := hook.WriteLease(home, lease); err != nil {
+		slog.Debug("cci could not write cursor hook lease", "session", p.SessionID, "err", err)
+	}
 }

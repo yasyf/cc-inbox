@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yasyf/cc-inbox/cursorcloud"
 	"github.com/yasyf/cc-inbox/e2e"
 	"github.com/yasyf/cc-inbox/internal/node"
 	"github.com/yasyf/cc-inbox/internal/pairing"
@@ -22,7 +23,50 @@ import (
 
 func newRelayCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "relay", Short: "Replicate records end-to-end encrypted through the wide-area relay"}
-	cmd.AddCommand(newRelayFoundCmd(), newRelayEnrollCmd(), newRelayGrantCmd(), newRelayJoinCmd(), newRelayDelegateCmd(), newRelayRevokeCmd(), newRelayPushCmd(), newRelayExportCmd(), newRelaySeedCmd(), newRelayPullCmd(), newRelaySyncCmd(), newRelayRotateCmd(), newRelayStatusCmd(), newRelayScopeCmd())
+	cmd.AddCommand(newRelayFoundCmd(), newRelayEnrollCmd(), newRelayGrantCmd(), newRelayJoinCmd(), newRelayDelegateCmd(), newRelayRevokeCmd(), newRelayPushCmd(), newRelayExportCmd(), newRelaySeedCmd(), newRelayPullCmd(), newRelaySyncCmd(), newRelayRotateCmd(), newRelayStatusCmd(), newRelayScopeCmd(), newRelaySteerCmd())
+	return cmd
+}
+
+func newRelaySteerCmd() *cobra.Command {
+	var (
+		agentID  string
+		text     string
+		delivery string
+		baseURL  string
+		apiKey   string
+	)
+	cmd := &cobra.Command{
+		Use:   "steer",
+		Short: "Deliver a prompt into a Cursor Cloud Agent via POST /v1/agents/{bcId}/runs",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if text == "" || text == "-" {
+				raw, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return fmt.Errorf("read steer text: %w", err)
+				}
+				text = strings.TrimSpace(string(raw))
+			}
+			key := cmp.Or(apiKey, getenv(cmd.Context(), "CURSOR_API_KEY"))
+			base := cmp.Or(baseURL, getenv(cmd.Context(), "CURSOR_API_BASE_URL"))
+			client := cursorcloud.Client{
+				BaseURL:  base,
+				APIKey:   key,
+				Delivery: delivery,
+			}
+			resp, err := client.Deliver(cmd.Context(), agentID, text, delivery)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(resp)
+		},
+	}
+	cmd.Flags().StringVar(&agentID, "agent", "", "Cursor Cloud Agent bcId (required)")
+	cmd.Flags().StringVar(&text, "text", "", "prompt text to deliver (reads stdin when empty or '-')")
+	cmd.Flags().StringVar(&delivery, "delivery", cursorcloud.DeliverySteer, "delivery mode: steer or queued")
+	cmd.Flags().StringVar(&baseURL, "base-url", "", "Cursor Cloud API base URL (default https://api.cursor.com or $CURSOR_API_BASE_URL)")
+	cmd.Flags().StringVar(&apiKey, "api-key", "", "Cursor API key (default $CURSOR_API_KEY)")
+	_ = cmd.MarkFlagRequired("agent")
 	return cmd
 }
 

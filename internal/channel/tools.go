@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -21,17 +22,23 @@ import (
 // read is answered, so the install reads each request still unread; a server
 // the daemon runs only serves, since the daemon's upgrade moves it.
 func ServeTools(ctx context.Context, srv *mcp.Server, in io.Reader, out io.Writer) error {
+	return ServeToolsCommand(ctx, srv, in, out, []string{"mcp"})
+}
+
+// ServeToolsCommand is ServeTools with the subcommand and flags used when
+// re-executing a newer install on upgrade.
+func ServeToolsCommand(ctx context.Context, srv *mcp.Server, in io.Reader, out io.Writer, args []string) error {
 	stdin, ok := in.(*os.File)
 	if !ok {
 		return srv.Serve(ctx, in, out)
 	}
 	requests, relay := io.Pipe()
 	p := &pending{out: out}
-	go func() { _ = relay.CloseWithError(forward(stdin, relay, p)) }()
+	go func() { _ = relay.CloseWithError(forward(stdin, relay, p, args)) }()
 	return srv.Serve(ctx, requests, p)
 }
 
-func forward(stdin *os.File, relay io.Writer, p *pending) error {
+func forward(stdin *os.File, relay io.Writer, p *pending, args []string) error {
 	r := bufio.NewReader(stdin)
 	for checked := time.Now(); ; {
 		if r.Buffered() == 0 {
@@ -40,7 +47,11 @@ func forward(stdin *os.File, relay io.Writer, p *pending) error {
 				err := newerRelease()
 				var newer upgrade
 				if errors.As(err, &newer) {
-					err = execve(newer.Path, []string{newer.Path, "mcp", "--" + Resumed}, os.Environ())
+					argv := append([]string{newer.Path}, args...)
+					if !slices.Contains(argv, "--"+Resumed) {
+						argv = append(argv, "--"+Resumed)
+					}
+					err = execve(newer.Path, argv, os.Environ())
 				}
 				if err != nil {
 					slog.Warn("cci mcp", "err", err)

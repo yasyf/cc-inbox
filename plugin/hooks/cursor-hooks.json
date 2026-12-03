@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook session-start",
+        "timeout": 15
+      },
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook announce",
+        "timeout": 10
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook prompt",
+        "timeout": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook post-tool-use",
+        "timeout": 10
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook post-tool-use",
+        "timeout": 10
+      }
+    ],
+    "stop": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook stop",
+        "timeout": 10
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook subagent-stop",
+        "timeout": 10
+      }
+    ]
+  }
+}

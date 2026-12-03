@@ -1,11 +1,16 @@
 ---
 name: using-cci
-description: Load when posting or reading drive coordination records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; when watching a drive with a Monitor; when finding or reaching another Claude Code session, root, or worktree on this machine; or when replacing markdown inbox appends or ephemeral cc-notes status with cci. Covers kinds, closures, stack and target references, cursors, the peer registry, and durable knowledge in cc-notes.
+description: Load when posting or reading drive coordination records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; when watching a drive with a Monitor; when finding or reaching another Claude Code or Cursor session, root, or worktree on this machine; or when replacing markdown inbox appends or ephemeral cc-notes status with cci. Covers kinds, closures, stack and target references, cursors, the peer registry, Cursor IDE vs Cloud Agent guidance, and durable knowledge in cc-notes.
 ---
 
 # Using cci
 
 Drive coordination goes in `cci`; durable rulings, runbooks, and design docs stay in `cc-notes`, linked with `--ccn`. A `decision` record logs a call made (not open, no expiry); `decide` requests one.
+
+## Cursor IDE vs. Cursor Cloud Agents
+
+- **Inside Cursor Cloud Agents**, prefer Cursor's native coordination primitives over running a VM-local `cci` daemon: use `cursor-subscriptions` (`subscribe_github_pr`, `subscribe_github_ci`) to follow PRs and CI, and Cursor Projects (`SendToAgent`, `ListTrackedTasks`, and the shared Agent Store) for coordinator-to-worker coordination. When an external relay (such as `cci-relay`) needs to push a record into a running Cloud Agent, steer it via `POST /v1/agents/{bcId}/runs` with `delivery: "steer"` (`cursorcloud.Client` or `cci relay steer`).
+- **In Cursor IDE and `cursor-agent`**, `cci` exposes its tools over stdio via `cci mcp-stdio --workspace <dir>`, bridging to the local `cci` daemon over its Unix socket without `headersHelper` or `~/.claude/sessions` lookup. Session identity resolves from `CCI_SESSION_ID` / env, `CURSOR_AGENT_SOCKET`, Cursor hook leases, or workspace-scoped peer bindings. Cursor has no MCP push channels: unread records arrive via `postToolUse` (`additional_context`), `stop` (`followup_message`), or explicit `inbox`/`read` calls.
 
 ## Records and tags
 
@@ -21,7 +26,7 @@ Sessions bind to a drive and lane. A lane's first `cci post --lane <lane>` binds
 
 ## Read your mail
 
-Prefer `cci` MCP tools (`mcp__plugin_cc-inbox_cci__*`) over Bash when available.
+Prefer `cci` MCP tools (`post`, `read`, `inbox`, `find`, `close`, `who`, `digest`; prefixed `mcp__plugin_cc-inbox_cci__*` in Claude Code) over Bash when available.
 
 - `inbox` returns records since your last `inbox` call: yours arrive whole, subscribed broadcasts truncate at 160 characters. Call `inbox` after a `skipped` tag.
 - `read` prints each given `seq` once (line then body) within a byte budget.

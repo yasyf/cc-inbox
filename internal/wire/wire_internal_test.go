@@ -55,3 +55,17 @@ func TestABoundedWatchResumesFromACursorOfItsOwn(t *testing.T) {
 		t.Errorf("resumable = %v, want a cursor it can resume from", got)
 	}
 }
+
+func TestMCPStdioAndCursorLeaseAreRelayed(t *testing.T) {
+	mcpArgv := []string{"cci", "mcp-stdio", "--workspace", "/tmp/repo"}
+	if !Relayed(mcpArgv) || !Server(mcpArgv) || !Stream(mcpArgv) {
+		t.Fatalf("mcp-stdio flags = Relayed:%v Server:%v Stream:%v; want all true", Relayed(mcpArgv), Server(mcpArgv), Stream(mcpArgv))
+	}
+	if got := resumed(mcpArgv); !slices.Contains(got, "--resumed") {
+		t.Fatalf("resumed(mcp-stdio) = %v, want --resumed", got)
+	}
+	leaseArgv := []string{"cci", "hook", "cursor-lease"}
+	if !Relayed(leaseArgv) {
+		t.Fatalf("Relayed(%v) = false, want true", leaseArgv)
+	}
+}

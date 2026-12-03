@@ -141,3 +141,21 @@ Use one cursor per filtered watch.
 Text record lines print whole unless `--width N` clips them before reply
 marks.
 Watch has no total byte budget in text or JSON form.
+
+## Cursor IDE, `cursor-agent`, and Cloud Agents
+
+Cursor does not support Claude Code MCP push channels (`notifications/claude/channel`)
+or HTTP MCP `headersHelper`:
+
+- **Cursor IDE and `cursor-agent`**: run the stdio MCP server (`cci mcp-stdio --workspace <dir>`),
+  which relays over the local `cci` daemon's Unix socket (`cci.sock`) and resolves the
+  active session from `CCI_SESSION_ID` / environment variables, `CURSOR_AGENT_SOCKET`,
+  Cursor hook leases written by `cci hook`, or workspace-scoped peer bindings. Unread
+  records addressed to your lane arrive via Cursor's `postToolUse` (`additional_context`)
+  and `stop` (`followup_message`) hooks, or on demand via `inbox` and `read`.
+- **Cursor Cloud Agents**: prefer `cursor-subscriptions` (`subscribe_github_pr`,
+  `subscribe_github_ci`) for PR and CI updates and Cursor Projects (`SendToAgent`,
+  `ListTrackedTasks`) for multi-agent coordination instead of running a VM-local `cci`
+  daemon. To push external `cci-relay` events into a running Cloud Agent, deliver them
+  via `POST /v1/agents/{bcId}/runs` with `delivery: "steer"` using `cursorcloud.Client`
+  or `cci relay steer --agent <bcId> --text <msg>`.

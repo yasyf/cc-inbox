@@ -23,5 +23,15 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	for _, key := range []string{
+		"CCI_SESSION_ID",
+		"GROK_SESSION_ID",
+		"CURSOR_CONVERSATION_ID",
+		"CURSOR_AGENT_SOCKET",
+		"CURSOR_PROJECT_DIR",
+		"CCI_SESSION_LEASE",
+	} {
+		_ = os.Unsetenv(key)
+	}
 	os.Exit(m.Run())
 }
