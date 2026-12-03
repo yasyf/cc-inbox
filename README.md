@@ -434,7 +434,10 @@ claims, with no `--follow`, except a check still running, a check run
 GitHub created already `completed` (its conclusion follows as a record of
 its own), a `skipped` check, and an edited, labeled or unlabeled pull request. It also hears each finished commit status
 on a commit that a pull request record for a claimed pull request carries.
-A redelivery of the same `X-GitHub-Delivery` stays one record, a bad signature
+A redelivery of the same `X-GitHub-Delivery` stays one record, as does a commit
+status posted again with the same commit, context, state and target URL, and a
+check run GitHub creates already `completed` makes none until its `completed`
+delivery carries the conclusion. A bad signature
 answers 401, and a relay failure answers 502 for GitHub to mark the delivery
 failed.
 

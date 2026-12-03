@@ -147,7 +147,7 @@ func TestRecordShapes(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("record = %v, %v", ok, err)
 			}
-			if r.ID != "github:d1" || r.Kind != "github" || r.Outcome != tc.outcome || r.Commit != tc.commit || r.Text != tc.text || r.At.IsZero() {
+			if (r.ID != "github:d1") != (tc.event == "status") || r.Kind != "github" || r.Outcome != tc.outcome || r.Commit != tc.commit || r.Text != tc.text || r.At.IsZero() {
 				t.Fatalf("record = %+v", r)
 			}
 			if strings.Join(r.PRs, ",") != strings.Join(tc.prs, ",") || len(r.Attrs) != len(tc.attrs) {
@@ -166,6 +166,7 @@ func TestEventsNoReaderActsOnMakeNoRecord(t *testing.T) {
 	for _, tc := range []struct{ event, body string }{
 		{"ping", `{"zen":"Keep it logically awesome."}`},
 		{"check_run", `{"action":"requested_action","check_run":{"name":"lint"},"repository":{"full_name":"acme/app"}}`},
+		{"check_run", `{"action":"created","check_run":{"id":7004,"name":"start-ci","head_sha":"abc1234567890","status":"completed","conclusion":"skipped","pull_requests":[{"number":45700}]},"repository":{"full_name":"acme/app"}}`},
 		{"pull_request", strings.Replace(synchronized, "synchronize", "assigned", 1)},
 		{"push", strings.Replace(squashed, "refs/heads/dev", "refs/heads/lane/fix", 1)},
 	} {
@@ -233,6 +234,19 @@ func TestAStatusReachesTheOwnerWithItsCommitAndNoPullRequest(t *testing.T) {
 	recs := records(t, st, owner)
 	if len(recs) != 1 || recs[0].Fields.Commit != "abc1234567890" || len(recs[0].Refs.PRs) != 0 {
 		t.Fatalf("owner read %+v", recs)
+	}
+}
+
+func TestAStatusPostedTwiceForOneBuildIsOneRecord(t *testing.T) {
+	h, st, owner, _ := handler(t)
+	failed := strings.Replace(greenStatus, `"success"`, `"failure"`, 1)
+	for delivery, body := range map[string]string{"d2": greenStatus, "d3": strings.Replace(greenStatus, `"id":9001`, `"id":9002`, 1), "d4": failed} {
+		if code := h.Handle(context.Background(), sign("status", delivery, body), []byte(body)); code != http.StatusOK {
+			t.Fatalf("handle %s = %d, want 200", delivery, code)
+		}
+	}
+	if recs := records(t, st, owner); len(recs) != 2 {
+		t.Fatalf("owner holds %d status records, want one success and one failure: %+v", len(recs), recs)
 	}
 }
 
