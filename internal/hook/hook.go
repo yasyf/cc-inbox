@@ -218,11 +218,10 @@ func keepSubscribedLane(ctx context.Context, st *store.Store, p Payload, window 
 }
 
 // PostToolUse marks the thread active and delivers its lane's records, or,
-// for a subagent bound to no lane, the records addressed to its peer address,
-// so a workflow agent that never subscribes still hears cci post --to
-// peer:<session>/<label>. A subagent or teammate the registry does not list as
-// live is announced as its own peer first, with window naming the harness
-// process it runs in.
+// for a laneless subagent or a laneless root with no channel subscription,
+// those addressed to its peer address from any drive. A subagent or teammate
+// the registry does not list as live is announced as its own peer first, with
+// window naming the harness process it runs in.
 //
 // A TaskStop call retires the subagent or teammate it stopped, since the
 // harness sends no SubagentStop for it.
@@ -254,7 +253,11 @@ func PostToolUseNoted(ctx context.Context, st *store.Store, p Payload, note stri
 	case p.AgentID != "":
 		return deliver(ctx, st, p, store.Binding{}, p.Event, false, "", w)
 	}
-	return nil
+	_, subscribed, err := st.SessionSubscription(ctx, p.SessionID)
+	if err != nil || subscribed {
+		return err
+	}
+	return deliver(ctx, st, p, store.Binding{}, p.Event, false, "", w)
 }
 
 // TaskStop retires the subagent or teammate of p's session that p's TaskStop
@@ -341,7 +344,11 @@ func SubagentStop(ctx context.Context, st *store.Store, p Payload, w io.Writer) 
 func deliver(ctx context.Context, st *store.Store, p Payload, b store.Binding, event string, relist bool, note string, w io.Writer) error {
 	k := p.Key()
 	var tail bytes.Buffer
-	tail.WriteString("cci records addressed to " + cmp.Or(b.Lane, store.PeerAddress(k.String())) + "; act on each:\n")
+	header := "cci records addressed to " + cmp.Or(b.Lane, store.PeerAddress(k.String())) + "; act on each"
+	if k.Agent == "" && b.Lane == "" {
+		header += ". This session has no cci channel subscription, so records reach it only on a tool call and none wakes it while it waits: run `cci subscribe --drive <drive> --reader <lane>` to be woken"
+	}
+	tail.WriteString(header + ":\n")
 	f, err := st.WindowMail(ctx, k, b)
 	if err != nil {
 		return err
