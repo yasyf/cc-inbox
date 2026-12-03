@@ -916,6 +916,43 @@ func (s *Store) backfills(ctx context.Context, after int64) ([][2]int64, int64, 
 	return out, head, rows.Err()
 }
 
+// InBackfill reports whether seq falls within a backfill span recorded by Backfill.
+func (s *Store) InBackfill(ctx context.Context, seq int64) (bool, error) {
+	var hit bool
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM ("+backfillSpans+") WHERE ? > low AND ? <= high)", seq, seq).Scan(&hit); err != nil {
+		return false, fmt.Errorf("check backfill span for #%d: %w", seq, err)
+	}
+	return hit, nil
+}
+
+// RecordsAfter returns up to limit records across all drives with seq > after,
+// ordered by seq ascending, with their display numbers populated.
+func (s *Store) RecordsAfter(ctx context.Context, after int64, limit int) ([]Record, error) {
+	q := "SELECT " + columns + " FROM records WHERE seq > ? ORDER BY seq ASC"
+	args := []any{after}
+	if limit > 0 {
+		q += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read records after #%d: %w", after, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Record
+	for rows.Next() {
+		r, err := s.scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.numbered(ctx, out)
+}
+
 const ownPR = `EXISTS (SELECT 1 FROM json_each(records.refs, '$.prs') graded JOIN records own ON own.drive = records.drive AND own.kind = 'opened' JOIN json_each(own.refs, '$.prs') opened ON CASE opened.type WHEN 'integer' THEN CAST(opened.value AS TEXT) ELSE substr(opened.value, instr(opened.value, '#') + 1) END = CASE graded.type WHEN 'integer' THEN CAST(graded.value AS TEXT) ELSE substr(graded.value, instr(graded.value, '#') + 1) END WHERE own.lane`
 
 // LaneMail is what the thread k bound as b reads as mail. A bound lane hears

@@ -27,6 +27,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/render"
+	"github.com/yasyf/cc-inbox/internal/steer"
 	"github.com/yasyf/cc-inbox/internal/store"
 )
 
@@ -729,13 +730,13 @@ func resolveRecipients(ctx context.Context, st *store.Store, drive string, to []
 		switch target, ok := strings.CutPrefix(t, "peer:"); {
 		case ok:
 			out[i], err = resolvePeer(ctx, st, t, target)
-		case strings.Contains(t, "@") || store.RootName(t) || t == "owner" || t == "all":
+		case strings.Contains(t, "@") || store.RootName(t) || t == "owner" || t == "all" || steer.IsFullCloudAgentID(t):
 			out[i] = t
 		default:
 			if reading == nil {
 				var lanes []string
 				for _, candidate := range to {
-					if strings.HasPrefix(candidate, "peer:") || strings.Contains(candidate, "@") || store.RootName(candidate) || candidate == "owner" || candidate == "all" {
+					if strings.HasPrefix(candidate, "peer:") || strings.Contains(candidate, "@") || store.RootName(candidate) || candidate == "owner" || candidate == "all" || steer.IsFullCloudAgentID(candidate) {
 						continue
 					}
 					lanes = append(lanes, candidate)
@@ -779,10 +780,16 @@ func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string
 		origin = peers.LocalOrigin
 	}
 	session, agent, _ := strings.Cut(rest, "/")
-	if id, err := uuid.Parse(session); origin != peers.LocalOrigin && agent == "" && err == nil && id.String() == session {
+	if origin != peers.LocalOrigin && agent == "" && (isFullUUID(session) || steer.IsFullCloudAgentID(session)) {
 		return store.PeerAddressOn(origin, session), nil
 	}
 	v, err := onePeer(ctx, st, peers.Filter{Origin: origin, Session: session, Agent: agent, Root: agent == ""})
+	if errors.Is(err, sql.ErrNoRows) && origin == peers.LocalOrigin && agent == "" && steer.IsFullCloudAgentID(session) {
+		v, err = onePeer(ctx, st, peers.Filter{Session: session, Root: true})
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.PeerAddress(session), nil
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		v, err = onePeer(ctx, st, peers.Filter{Origin: origin, Name: session, Root: true})
 		if err == nil && agent != "" {
@@ -802,6 +809,11 @@ func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string
 		return store.PeerAddressOn(v.Origin, v.Key().String()), nil
 	}
 	return store.PeerAddress(v.Key().String()), nil
+}
+
+func isFullUUID(s string) bool {
+	id, err := uuid.Parse(s)
+	return err == nil && id.String() == s
 }
 
 // onePeer resolves f among live peers first, so a workflow label reused by a
