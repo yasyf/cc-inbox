@@ -317,6 +317,9 @@ func channelArgs(args []string) []string {
 }
 
 func describe(sub store.Subscription) string {
+	if sub.PeerOnly() {
+		return "the records addressed to " + store.PeerAddress(sub.Session) + " from every drive, nothing else"
+	}
 	followed := make([]string, len(sub.Follow))
 	for i, f := range sub.Follow {
 		followed[i] = f.Drive + "=" + kindList(f.Kinds)

@@ -644,8 +644,8 @@ func newClaimCmd() *cobra.Command {
 			if err != nil || !cf.wake {
 				return err
 			}
-			_, subscribed, err := st.SessionSubscription(cmd.Context(), holder.Session)
-			if err != nil || subscribed {
+			sub, subscribed, err := st.SessionSubscription(cmd.Context(), holder.Session)
+			if err != nil || subscribed && !sub.PeerOnly() {
 				return err
 			}
 			return fmt.Errorf("session %s has no channel subscription, so these claims wake nothing: run `cci subscribe --drive <drive> --reader <lane>` in that session", holder.Session)

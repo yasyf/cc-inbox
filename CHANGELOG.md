@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Every Claude Code session launched with the cci channel subscribes at
+  SessionStart to the records addressed to `peer:<session>` from every drive,
+  and nothing else, so an ask a Cursor agent posts with `--report-to
+  peer:<session>` wakes it while idle. An explicit subscription, a session
+  `cci session register` keeps, and a running session are left as they are;
+  `cci subscribe --reader <lane>` replaces the peer-only one.
+
 ### Added
 
 - `cci tail --claimed` also reads what the session's claims route to it, and

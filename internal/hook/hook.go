@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/inbox"
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/peers"
@@ -135,7 +136,7 @@ func Read(r io.Reader) (Payload, error) {
 	return p, nil
 }
 
-func SessionStart(ctx context.Context, st *store.Store, p Payload, window store.Window, w io.Writer) error {
+func SessionStart(ctx context.Context, st *store.Store, p Payload, window store.Window, channeled bool, w io.Writer) error {
 	note := ""
 	if window.PID != 0 {
 		var err error
@@ -144,6 +145,13 @@ func SessionStart(ctx context.Context, st *store.Store, p Payload, window store.
 		}
 		if err := keepSubscribedLane(ctx, st, p, window); err != nil {
 			return err
+		}
+		if channeled && p.AgentID == "" && !p.IsCursor() && (p.Source == "startup" || p.Source == "resume") {
+			subscribed, err := subscribePeerMail(ctx, st, p.SessionID, window)
+			if err != nil {
+				return err
+			}
+			note += subscribed
 		}
 	}
 	b, ok, err := st.Binding(ctx, p.Key())
@@ -191,8 +199,32 @@ func repoint(ctx context.Context, st *store.Store, session string, window store.
 	if err != nil || had || !has {
 		return "", err
 	}
+	if sub.PeerOnly() {
+		return peerMailLine(session), nil
+	}
 	return fmt.Sprintf("cci brought this window's subscription back after the restart: reader %s on drive %s, cursor %s, every filter as it was. "+
 		"Run no cci subscribe: it would replace those filters.\n", sub.Reader, sub.Drive, sub.Cursor), nil
+}
+
+func subscribePeerMail(ctx context.Context, st *store.Store, session string, window store.Window) (string, error) {
+	procs := harness.Procs{}
+	if err := st.DropEndedPeerMail(func(w store.Window) bool { return procs.Alive(w.PID, w.Started) }); err != nil {
+		return "", err
+	}
+	if _, ok, err := st.SessionSubscription(ctx, session); err != nil || ok {
+		return "", err
+	}
+	if _, ok, err := st.SessionRegistration(ctx, session); err != nil || ok {
+		return "", err
+	}
+	if _, err := st.Subscribe(ctx, store.PeerMail(session, window)); err != nil {
+		return "", err
+	}
+	return peerMailLine(session), nil
+}
+
+func peerMailLine(session string) string {
+	return "cci subscribed this window to the records addressed to " + store.PeerAddress(session) + " from every drive, so one wakes this session over the cci channel; cci subscribe --reader <lane> replaces it with a lane's mail.\n"
 }
 
 // keepSubscribedLane binds a root thread with no lane, such as the one a
@@ -203,7 +235,7 @@ func keepSubscribedLane(ctx context.Context, st *store.Store, p Payload, window 
 		return nil
 	}
 	sub, ok, err := st.Subscription(ctx, window)
-	if err != nil || !ok {
+	if err != nil || !ok || sub.PeerOnly() {
 		return err
 	}
 	b, bound, err := st.Binding(ctx, p.Key())
@@ -218,10 +250,10 @@ func keepSubscribedLane(ctx context.Context, st *store.Store, p Payload, window 
 }
 
 // PostToolUse marks the thread active and delivers its lane's records, or,
-// for a laneless subagent or a laneless root with no channel subscription,
-// those addressed to its peer address from any drive. A subagent or teammate
-// the registry does not list as live is announced as its own peer first, with
-// window naming the harness process it runs in.
+// for a laneless subagent or a laneless root with no lane subscription, those
+// addressed to its peer address from any drive, less what its channel sent.
+// A subagent or teammate the registry does not list as live is announced as
+// its own peer first, with window naming the harness process it runs in.
 //
 // A TaskStop call retires the subagent or teammate it stopped, since the
 // harness sends no SubagentStop for it.
@@ -253,8 +285,8 @@ func PostToolUseNoted(ctx context.Context, st *store.Store, p Payload, note stri
 	case p.AgentID != "":
 		return deliver(ctx, st, p, store.Binding{}, p.Event, false, "", w)
 	}
-	_, subscribed, err := st.SessionSubscription(ctx, p.SessionID)
-	if err != nil || subscribed {
+	sub, subscribed, err := st.SessionSubscription(ctx, p.SessionID)
+	if err != nil || subscribed && !sub.PeerOnly() {
 		return err
 	}
 	return deliver(ctx, st, p, store.Binding{}, p.Event, false, "", w)
@@ -343,12 +375,6 @@ func SubagentStop(ctx context.Context, st *store.Store, p Payload, w io.Writer) 
 
 func deliver(ctx context.Context, st *store.Store, p Payload, b store.Binding, event string, relist bool, note string, w io.Writer) error {
 	k := p.Key()
-	var tail bytes.Buffer
-	header := "cci records addressed to " + cmp.Or(b.Lane, store.PeerAddress(k.String())) + "; act on each"
-	if k.Agent == "" && b.Lane == "" {
-		header += ". This session has no cci channel subscription, so records reach it only on a tool call and none wakes it while it waits: run `cci subscribe --drive <drive> --reader <lane>` to be woken"
-	}
-	tail.WriteString(header + ":\n")
 	f, err := st.WindowMail(ctx, k, b)
 	if err != nil {
 		return err
@@ -361,6 +387,12 @@ func deliver(ctx context.Context, st *store.Store, p Payload, b store.Binding, e
 	if ok {
 		opts.Carried = &carried
 	}
+	var tail bytes.Buffer
+	header := "cci records addressed to " + cmp.Or(b.Lane, store.PeerAddress(k.String())) + "; act on each"
+	if k.Agent == "" && b.Lane == "" && !ok {
+		header += ". No cci channel follows this window, so records reach it only on a tool call and none wakes it while it waits"
+	}
+	tail.WriteString(header + ":\n")
 	res, err := inbox.Tail(ctx, st, opts, &tail)
 	if err != nil {
 		return err
