@@ -143,7 +143,10 @@ var (
 // Record is the github record for delivery id of an event named by the
 // X-GitHub-Event header, false for an event or action no reader acts on.
 // A status or a push names a commit, not a pull request, so its record carries
-// no PR, and only a push to the default branch makes one.
+// no PR, and only a push to the default branch makes one. A check run created
+// already completed makes none, since its completed delivery carries the
+// conclusion, and a status is keyed by its content rather than its delivery,
+// so a status posted twice for one build stays one record.
 func Record(event, id, drive string, body []byte) (service.Record, bool, error) {
 	r := service.Record{ID: "github:" + id, Drive: drive, Kind: "github"}
 	switch event {
@@ -216,6 +219,9 @@ func Record(event, id, drive string, body []byte) (service.Record, bool, error) 
 		case "completed":
 			r.At, r.Outcome = c.CompletedAt, c.Conclusion
 		case "created":
+			if c.Status == "completed" {
+				return r, false, nil
+			}
 			r.At, r.Outcome = c.StartedAt, c.Status
 		default:
 			return r, false, nil
@@ -237,6 +243,8 @@ func Record(event, id, drive string, body []byte) (service.Record, bool, error) 
 		if err := json.Unmarshal(body, &e); err != nil {
 			return r, false, err
 		}
+		key := sha256.Sum256([]byte(strings.Join([]string{e.Repository.FullName, e.SHA, e.Context, e.State, e.TargetURL}, "\x00")))
+		r.ID = "github:status:" + hex.EncodeToString(key[:])
 		r.At, r.URL, r.Outcome, r.Commit = e.UpdatedAt, e.TargetURL, e.State, e.SHA
 		r.Topic = "check"
 		r.Attrs = map[string]string{"check": e.Context, "id": fmt.Sprint(e.ID), "repo": e.Repository.FullName}

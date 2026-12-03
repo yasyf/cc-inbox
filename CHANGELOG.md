@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `github.Record` makes no record for a check run created already
+  `completed`, whose `completed` delivery follows with the conclusion, and keys
+  a commit status by its repo, commit, context, state and target URL, so a
+  status a CI posts twice for one build, as Buildkite does, stays one record.
 - `--to peer:<node>/<session uuid>` reaches a session on another node by its
   full id without a local registry row for it, so a freshly enrolled node,
   such as a Cursor VM, can post to a session it has never seen. A session id
