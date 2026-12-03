@@ -55,8 +55,10 @@ func TestExistingStoreOpenDoesNotBuildPhysicalIndexes(t *testing.T) {
 }
 
 func TestMaintainIndexesPreservesLogicalStore(t *testing.T) {
+	t.Parallel()
 	for _, history := range []int{64, 4096} {
 		t.Run(fmt.Sprint(history), func(t *testing.T) {
+			t.Parallel()
 			phase := indexFixturePhases(t)
 			ctx := context.Background()
 			st, err := Open(ctx, t.TempDir())

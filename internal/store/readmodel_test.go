@@ -570,6 +570,7 @@ func TestReadModelDeclinesAPRPastThirtyTwoBits(t *testing.T) {
 }
 
 func TestReadModelReadsItsOwnWritesUnderLoad(t *testing.T) {
+	t.Parallel()
 	st, _ := testutil.Store(t)
 	readModelFixture(t, st)
 	model, err := st.BuildReadModelUnder(t.Context(), noPace, 1<<20)
