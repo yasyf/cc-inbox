@@ -21,7 +21,7 @@ import (
 
 const (
 	// APIKeyEnv names the Cursor Cloud API key environment variable.
-	APIKeyEnv = "CURSOR_API_KEY"
+	APIKeyEnv = "CURSOR_API_KEY" //nolint:gosec // G101: environment variable name, not a credential.
 	// BaseURLEnv optionally overrides the Cursor Cloud API base URL.
 	BaseURLEnv = "CURSOR_API_BASE_URL"
 	// AutoSteerEnv optionally disables auto-steer when set to 0/false/no/off.
