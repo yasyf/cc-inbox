@@ -38,8 +38,10 @@ func (w *streamResponse) Flush() {
 }
 
 func TestStreamIdleQueriesDoNotRepeatUnmatchedHistory(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{32, 10000} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			t.Parallel()
 			st, clock := testutil.Store(t)
 			db, err := sql.Open("sqlite", "file:"+filepath.Join(st.HomeDir(), store.DBFile))
 			if err != nil {

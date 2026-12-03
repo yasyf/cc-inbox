@@ -27,6 +27,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  RACE_STEP_TESTS: '^TestAddressedDoneBodyTransferDiagnostic$|^TestHookOwedDoesNotDecodeUnrelatedCloserHistory$'
+  TAIL_COST_TESTS: '^TestTailRecipientHistoryBaseline$|^TestTailResolverHistoryBaseline$|^TestTailPreservesRequested80000JSONRecords$|^TestTailNewestLimitDoesNotWalkSameDriveHistory$|^TestTailPeerFanInKeepsNewestLookupBounded$'
+  WORK_COUNT_TESTS: '^TestAudienceActualCLIQueryWorkDiagnostic$|^TestGrepSelectedRepliesDoNotReadUnrelatedRecords$|^TestGrepReadsHistoryOnceForAnnotations$|^TestNativeTailBorrowedStoreOperationCounts$|^TestGrepTextBodyProjectionWork$|^TestDaemonLaneHistoryDoesNotScaleWithOldRows$|^TestTailTextBodyTransferDiagnostic$|^TestAudienceQueryPlanDiagnostic$|^TestAudienceKindQueryAndCountWork$|^TestSelectedClosureKeyComparisonsStayBounded$|^TestRegisteredLaneComparisonsStayBounded$|^TestSelectedRecordsPKWorkStaysBounded$|^TestSettleStoresAPageOfHeldRowsPerTransaction$|^TestApplyWritesEveryBodyBeforeItTakesTheWriteLock$|^TestIngestAllStoresAPageOfLinesPerTransaction$|^TestReparseStoresAPageOfLinesPerTransaction$|^TestCompactFoldsAPageOfRecordsPerTransaction$|^TestABoardColdRebuildHoldsTheWriteLockAPageAtATime$|^TestAnIncidentScopesFirstPublishHoldsTheWriteLockAPageAtATime$|^TestASeedHoldsTheWriteLockAPageAtATimeAndNeverWhileItReadsItsCopy$'
+
 jobs:
   release-gates:
     runs-on: ubuntu-latest
@@ -47,7 +52,108 @@ jobs:
           go build -o "$RUNNER_TEMP/release-version" ./scripts/release-version
           RELEASE_VERSION_COMPARE="$RUNNER_TEMP/release-version" python3 .github/scripts/test-release-main-sync.py
 
+  test-store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/checkout@v7
+        with:
+          ref: 0b83dbc7fc55f29e552ecafb6cd2a6206d1f57b2
+          path: .ci-old
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build immutable 0.41.1 store compatibility probe
+        run: |
+          cci_old_store_probe="$RUNNER_TEMP/cci-old-store-probe"
+          test "$(git -C .ci-old rev-parse HEAD)" = 0b83dbc7fc55f29e552ecafb6cd2a6206d1f57b2
+          mkdir -p .ci-old/cmd/compat-probe
+          cp internal/store/testdata/compat-probe/main.go .ci-old/cmd/compat-probe/main.go
+          cd .ci-old
+          go build -p 2 -o "$cci_old_store_probe" ./cmd/compat-probe
+          test -x "$cci_old_store_probe"
+          printf 'CCI_OLD_STORE_PROBE=%s\n' "$cci_old_store_probe" >> "$GITHUB_ENV"
+      - name: Test (race, store shard ${{ matrix.shard }})
+        run: |
+          python3 .github/scripts/run-test-shard.py \
+            --shard ${{ matrix.shard }} \
+            --total 6 \
+            --skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex" \
+            ./internal/store -- -json -race -timeout 20m
+
+  test-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test (race, cli shard ${{ matrix.shard }})
+        run: |
+          python3 .github/scripts/run-test-shard.py \
+            --shard ${{ matrix.shard }} \
+            --total 5 \
+            --skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex" \
+            ./internal/cli -- -json -race -timeout 20m
+
+  test-packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [inbox, relay, channel-server, rest-and-work]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install tmux
+        if: matrix.suite == 'rest-and-work'
+        run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
+      - name: Vet
+        if: matrix.suite == 'rest-and-work'
+        run: go vet ./...
+      - name: Test (race, inbox)
+        if: matrix.suite == 'inbox'
+        run: go test -json -race -timeout 20m -skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex" ./internal/inbox
+      - name: Test (race, relay)
+        if: matrix.suite == 'relay'
+        run: go test -json -race -timeout 20m -skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex" ./internal/relay
+      - name: Test (race, channel/server/hook/client)
+        if: matrix.suite == 'channel-server'
+        run: go test -json -race -timeout 20m -skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex" ./internal/channel ./internal/server ./internal/hook ./client
+      - name: Test (race, remaining packages)
+        if: matrix.suite == 'rest-and-work'
+        run: |
+          go list ./... \
+            | grep -Ev '^github\.com/yasyf/cc-inbox/(internal/(store|cli|inbox|relay|channel|server|hook)|client)$' \
+            | xargs go test -json -race -timeout 20m -skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex"
+      - name: Test (work counts)
+        if: matrix.suite == 'rest-and-work'
+        run: go test -count=1 -timeout 20m -run "$WORK_COUNT_TESTS" -v ./internal/cli ./internal/store ./internal/relay
+
   test:
+    needs: [test-store, test-cli, test-packages]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 165
     strategy:
@@ -56,11 +162,12 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'schedule' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     env:
       FULL_CI: ${{ matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
-      RACE_STEP_TESTS: '^TestAddressedDoneBodyTransferDiagnostic$|^TestHookOwedDoesNotDecodeUnrelatedCloserHistory$'
-      TAIL_COST_TESTS: '^TestTailRecipientHistoryBaseline$|^TestTailResolverHistoryBaseline$|^TestTailPreservesRequested80000JSONRecords$|^TestTailNewestLimitDoesNotWalkSameDriveHistory$|^TestTailPeerFanInKeepsNewestLookupBounded$'
-      WORK_COUNT_TESTS: '^TestAudienceActualCLIQueryWorkDiagnostic$|^TestGrepSelectedRepliesDoNotReadUnrelatedRecords$|^TestGrepReadsHistoryOnceForAnnotations$|^TestNativeTailBorrowedStoreOperationCounts$|^TestGrepTextBodyProjectionWork$|^TestDaemonLaneHistoryDoesNotScaleWithOldRows$|^TestTailTextBodyTransferDiagnostic$|^TestAudienceQueryPlanDiagnostic$|^TestAudienceKindQueryAndCountWork$|^TestSelectedClosureKeyComparisonsStayBounded$|^TestRegisteredLaneComparisonsStayBounded$|^TestSelectedRecordsPKWorkStaysBounded$|^TestSettleStoresAPageOfHeldRowsPerTransaction$|^TestApplyWritesEveryBodyBeforeItTakesTheWriteLock$|^TestIngestAllStoresAPageOfLinesPerTransaction$|^TestReparseStoresAPageOfLinesPerTransaction$|^TestCompactFoldsAPageOfRecordsPerTransaction$|^TestABoardColdRebuildHoldsTheWriteLockAPageAtATime$|^TestAnIncidentScopesFirstPublishHoldsTheWriteLockAPageAtATime$'
     steps:
+      - name: Core Ubuntu test shards passed
+        if: matrix.os == 'ubuntu-latest' && env.FULL_CI != 'true'
+        run: echo "All Ubuntu core test shards passed."
       - uses: actions/checkout@v7
+        if: matrix.os != 'ubuntu-latest' || env.FULL_CI == 'true'
         with:
           ref: ${{ inputs.commit || github.sha }}
       - uses: actions/checkout@v7
@@ -106,6 +213,7 @@ jobs:
           path: .ci-stream-idle-baseline
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: matrix.os != 'ubuntu-latest' || env.FULL_CI == 'true'
         with:
           ref: 0b83dbc7fc55f29e552ecafb6cd2a6206d1f57b2
           path: .ci-old
@@ -197,6 +305,7 @@ jobs:
           path: .ci-compact-line-baseline
           persist-credentials: false
       - uses: actions/setup-go@v6
+        if: matrix.os != 'ubuntu-latest' || env.FULL_CI == 'true'
         with:
           go-version-file: go.mod
           cache: true
@@ -380,8 +489,10 @@ jobs:
           go test -count=1 -race -run '^TestChangeVersion' -v ./internal/store
           go test -count=1 -race -run '^TestStream' -v ./internal/server
       - name: Vet
+        if: matrix.os != 'ubuntu-latest'
         run: go vet ./...
       - name: Build immutable 0.41.1 store compatibility probe
+        if: matrix.os != 'ubuntu-latest' || env.FULL_CI == 'true'
         run: |
           cci_old_store_probe="$RUNNER_TEMP/cci-old-store-probe"
           test "$(git -C .ci-old rev-parse HEAD)" = 0b83dbc7fc55f29e552ecafb6cd2a6206d1f57b2
@@ -461,13 +572,17 @@ jobs:
           go test -count=1 -race -run '^TestOpenToSelected' -v ./internal/store
 
       - name: Install tmux
+        if: matrix.os != 'ubuntu-latest'
         run: command -v tmux || if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
       - name: Test (race, store)
+        if: matrix.os != 'ubuntu-latest'
         run: go test -json -race -timeout 20m -skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex" ./internal/store
       - name: Test (race)
+        if: matrix.os != 'ubuntu-latest'
         run: go list ./... | grep -vx github.com/yasyf/cc-inbox/internal/store | xargs go test -json -race -timeout 20m -skip "$TAIL_COST_TESTS|$RACE_STEP_TESTS|$WORK_COUNT_TESTS|^TestIncident|^TestUrgentRepeatIndex"
       - name: Test (work counts)
-        run: go test -count=1 -timeout 20m -run "$WORK_COUNT_TESTS" -v ./internal/cli ./internal/store
+        if: matrix.os != 'ubuntu-latest'
+        run: go test -count=1 -timeout 20m -run "$WORK_COUNT_TESTS" -v ./internal/cli ./internal/store ./internal/relay
       - uses: actions/checkout@v7
         if: env.FULL_CI == 'true'
         with:
@@ -776,6 +891,7 @@ jobs:
           go test -count=1 -run '^TestNativeTailFixtureSeedTransactionCalls$' -v ./internal/cli | tee "$RUNNER_TEMP/native-tail-seed-current.log"
           grep -F 'NATIVE_TAIL_SEED_SUCCESSFUL_CALLS begin_tx=1 commit=1 unit=successful_Go_seed_API_returns' "$RUNNER_TEMP/native-tail-seed-current.log"
       - name: Board original error contract and same-kind SQL predicate work
+        if: env.FULL_CI == 'true'
         env:
           GOMAXPROCS: '2'
         run: |
@@ -795,6 +911,7 @@ jobs:
           assert values[32] > 0 and values[32] == values[10000]
           PY
       - name: Immutable board row-rekey negative
+        if: env.FULL_CI == 'true'
         env:
           GOMAXPROCS: '2'
         run: |
@@ -814,6 +931,7 @@ jobs:
           fi
           grep -q 'BOARD_ORIGINAL_REKEY_SUPERSET_MISSING' "$RUNNER_TEMP/board-row-negative.log"
       - name: Board original rekey, old-writer and native watch contracts
+        if: env.FULL_CI == 'true'
         env:
           GOMAXPROCS: '2'
         run: |
@@ -827,6 +945,7 @@ jobs:
           assert len(re.findall(r"BOARD_ORIGINAL_REKEY_PARITY case=", raw)) == 4
           PY
       - name: Board full-population native SQL work and cold backfill
+        if: env.FULL_CI == 'true'
         env:
           GOMAXPROCS: '2'
         run: |
@@ -843,7 +962,9 @@ jobs:
               assert all(int(count) > 0 for n, count in values)
           PY
       - uses: astral-sh/setup-uv@v8.2.0
+        if: env.FULL_CI == 'true'
       - name: Actual LR retained845 and candidate helper parity
+        if: env.FULL_CI == 'true'
         run: |
           set -euo pipefail
           base="$HOME/.vcache/scratch/cci-board-lr-parity"
@@ -855,6 +976,7 @@ jobs:
             exit 1
           fi
       - name: Prepare reviewed board operation-counter fixture
+        if: env.FULL_CI == 'true'
         env:
           GOMAXPROCS: '2'
         run: |
@@ -865,6 +987,7 @@ jobs:
           cp internal/cli/board_real_fresh_cli_test.go.source "${worktree:?}/internal/cli/board_real_fresh_cli_test.go"
           (cd "${worktree:?}" && go build -p 2 -o "$RUNNER_TEMP/cci-board-work" ./cmd/cci)
       - name: Board32 real fresh CLI warm and changed work
+        if: env.FULL_CI == 'true'
         env:
           GOMAXPROCS: '2'
           CCI_BOARD_REAL_CLI: '1'

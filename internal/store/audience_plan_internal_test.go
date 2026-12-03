@@ -103,8 +103,10 @@ INSERT INTO records (drive,lane,kind,at,text,source,hash) SELECT 'd','noise','st
 }
 
 func TestAudienceKindsPreserveNativeSpecialPaths(t *testing.T) {
+	t.Parallel()
 	for _, variant := range membershipVariants {
 		t.Run(variant.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			st := openMembershipStore(ctx, t, t.TempDir())
 			now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)

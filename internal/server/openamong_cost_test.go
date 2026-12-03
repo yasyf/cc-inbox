@@ -100,10 +100,12 @@ func openAmongCountRefs(t *testing.T, db *sql.DB) *atomic.Int64 {
 }
 
 func TestOpenAmongHTTPHistoryBaseline(t *testing.T) {
+	t.Parallel()
 	global := os.Getenv("CCI_OPENAMONG_EXPECT_GLOBAL_HISTORY") == "1"
 	for _, history := range []int{32, 10000} {
 		for _, resolved := range []bool{false, true} {
 			t.Run(fmt.Sprintf("history=%d/cross-drive-resolved=%t", history, resolved), func(t *testing.T) {
+				t.Parallel()
 				st, db := openAmongStore(t)
 				openAmongInsert(t, db, history)
 				if resolved {
@@ -169,10 +171,12 @@ VALUES ('foreign','other','note',2,'cross-drive resolver','[1]','post','resolver
 }
 
 func TestOpenAmongUnrelatedCorruptionBaseline(t *testing.T) {
+	t.Parallel()
 	global := os.Getenv("CCI_OPENAMONG_EXPECT_GLOBAL_HISTORY") == "1"
 	for _, field := range []string{"recipients", "refs", "fields", "also_resolves"} {
 		for _, selected := range []string{"unrelated", "closer", "opener"} {
 			t.Run(field+"/"+selected, func(t *testing.T) {
+				t.Parallel()
 				st, db := openAmongStore(t)
 				openAmongInsert(t, db, 32)
 				seq := 2
@@ -226,6 +230,7 @@ func TestOpenAmongUnrelatedCorruptionBaseline(t *testing.T) {
 }
 
 func TestOpenAmongResolverCandidateErrors(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name, also, refs string
 		direct           int64
@@ -236,6 +241,7 @@ func TestOpenAmongResolverCandidateErrors(t *testing.T) {
 		{"foreign refs do not enter resolver decoding", `[1]`, `[`, 0, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			st, db := openAmongStore(t)
 			openAmongInsert(t, db, 32)
 			if _, err := db.Exec(`INSERT INTO records(drive,lane,kind,at,text,also_resolves,resolves,refs,source,hash) VALUES('foreign','other','note',2,'resolver',?,?,?,'post','resolver')`, row.also, row.direct, row.refs); err != nil {

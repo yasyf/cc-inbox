@@ -386,10 +386,12 @@ func TestANewChannelStartsLiveWhateverItsCursorMissed(t *testing.T) {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			st, _ := newStore(t)
 			subscribe(t, st)
-			var last store.Record
+			batch := make([]store.Record, n)
 			for i := range n {
-				last = testutil.Post(t, st, store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"root"}, Text: fmt.Sprintf("missed %d;", i)})
+				batch[i] = store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"root"}, Text: fmt.Sprintf("missed %d;", i)}
 			}
+			posted := testutil.PostAll(t, st, batch)
+			last := posted[len(posted)-1]
 			s := open(t, st, proc)
 			s.initialized()
 			s.skipped(n, last.Seq)
@@ -881,14 +883,16 @@ func TestABatchKeepsTheNewestHeadPerPRWithinItsBudgetAndCountsTheRest(t *testing
 	idle, interval, batchWindow = 10*time.Millisecond, 5*time.Millisecond, 50*time.Millisecond
 	sub := batched(t, st, kinds.Head, kinds.Note)
 	const prs, pushes, notes = 100, 4, 100
+	batch := make([]store.Record, 0, pushes*prs+notes)
 	for push := range pushes {
 		for pr := range prs {
-			testutil.Post(t, st, store.Record{Lane: "ship-1", Kind: kinds.Head, To: []string{"owner-relay"}, Refs: store.Refs{PRs: []store.PR{{Repo: "o/r", Number: 1000 + pr}}}, Text: fmt.Sprintf("#%d at push-%d-of-%d", 1000+pr, push, 1000+pr)})
+			batch = append(batch, store.Record{Lane: "ship-1", Kind: kinds.Head, To: []string{"owner-relay"}, Refs: store.Refs{PRs: []store.PR{{Repo: "o/r", Number: 1000 + pr}}}, Text: fmt.Sprintf("#%d at push-%d-of-%d", 1000+pr, push, 1000+pr)})
 		}
 	}
 	for i := range notes {
-		testutil.Post(t, st, store.Record{Lane: "signal", Kind: kinds.Note, To: []string{"owner-relay"}, Text: fmt.Sprintf("look at %d; %s", i, strings.Repeat("detail ", 20))})
+		batch = append(batch, store.Record{Lane: "signal", Kind: kinds.Note, To: []string{"owner-relay"}, Text: fmt.Sprintf("look at %d; %s", i, strings.Repeat("detail ", 20))})
 	}
+	testutil.PostAll(t, st, batch)
 	tags, stop := following(t, st, sub)
 	defer stop()
 	tag := nextTag(t, tags)
@@ -1783,10 +1787,12 @@ func TestARegisteredSessionsNewChannelReplaysWhatItsCursorMissedOwnerRecordsFirs
 			st, _ := newStore(t)
 			tmux, _ := fakeTmux(t, true)
 			register(t, st, window, tmux)
-			var last store.Record
+			batch := make([]store.Record, n)
 			for i := range n {
-				last = testutil.Post(t, st, store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"root"}, Topic: fmt.Sprintf("q%d", i), Text: fmt.Sprintf("missed %d;", i)})
+				batch[i] = store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"root"}, Topic: fmt.Sprintf("q%d", i), Text: fmt.Sprintf("missed %d;", i)}
 			}
+			posted := testutil.PostAll(t, st, batch)
+			last := posted[len(posted)-1]
 			owner := testutil.Post(t, st, store.Record{Lane: "owner", Kind: kinds.Owner, To: []string{"root"}, Text: "Mark complete: the card"})
 			s := open(t, st, proc)
 			s.initialized()

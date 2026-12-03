@@ -363,6 +363,7 @@ func TestBoundedReadPlansStayIndexed(t *testing.T) {
 }
 
 func TestBoundedReadsMatchUnboundedPredicates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	since := now.Add(-36 * time.Hour)
@@ -397,6 +398,7 @@ func TestBoundedReadsMatchUnboundedPredicates(t *testing.T) {
 	}
 	for _, variant := range membershipVariants {
 		t.Run(variant.name, func(t *testing.T) {
+			t.Parallel()
 			st := openMembershipStore(ctx, t, t.TempDir())
 			st.Now = func() time.Time { return now }
 			seedMembershipFixture(ctx, t, st, now)

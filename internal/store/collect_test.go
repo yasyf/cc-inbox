@@ -142,14 +142,13 @@ func TestCollectKeepsAParentAFreshReplyNames(t *testing.T) {
 }
 
 func TestCollectSparesWhatARecordArrivingDuringThePassNames(t *testing.T) {
+	t.Parallel()
 	st, clock := testutil.Store(t)
-	var first store.Record
-	for i := range 1001 {
-		note := testutil.Post(t, st, store.Record{Lane: "a", Kind: kinds.Note, Text: "note " + strconv.Itoa(i)})
-		if i == 0 {
-			first = note
-		}
+	batch := make([]store.Record, 1001)
+	for i := range batch {
+		batch[i] = store.Record{Lane: "a", Kind: kinds.Note, Text: "note " + strconv.Itoa(i)}
 	}
+	first := testutil.PostAll(t, st, batch)[0]
 	clock.Advance(store.HotWindow + time.Hour)
 	testutil.Post(t, st, store.Record{Lane: "a", Kind: kinds.Note, Text: "newest"})
 	var reply store.Record
@@ -333,9 +332,14 @@ func TestCollectDoesNotLetAForeignRowReturn(t *testing.T) {
 }
 
 func TestCollectReturnsSpaceToTheFileSystem(t *testing.T) {
+	t.Parallel()
 	st, clock := testutil.Store(t)
-	for i := range 600 {
-		if posted := testutil.Post(t, st, store.Record{Lane: "a", Kind: kinds.Note, Text: strings.Repeat("padding ", 40) + strconv.Itoa(i)}); posted.Seq != int64(i+1) {
+	batch := make([]store.Record, 600)
+	for i := range batch {
+		batch[i] = store.Record{Lane: "a", Kind: kinds.Note, Text: strings.Repeat("padding ", 40) + strconv.Itoa(i)}
+	}
+	for i, posted := range testutil.PostAll(t, st, batch) {
+		if posted.Seq != int64(i+1) {
 			t.Fatalf("post %d landed at #%d", i, posted.Seq)
 		}
 	}

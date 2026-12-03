@@ -177,6 +177,8 @@ func (s *Store) CommitAll(ctx context.Context, ws []Write) ([]Written, []error) 
 		return failAll(fmt.Errorf("begin write: %w", err))
 	}
 	defer func() { _ = tx.Rollback() }()
+	ctx, closeStmts := withTxStmts(ctx, tx)
+	defer closeStmts()
 	for i, w := range ws {
 		if !w.StartBy.IsZero() && time.Now().After(w.StartBy) {
 			errs[i] = ErrExpired
@@ -201,6 +203,7 @@ func (s *Store) CommitAll(ctx context.Context, ws []Write) ([]Written, []error) 
 			return failAll(fmt.Errorf("end write %d: %w", i, err))
 		}
 	}
+	closeStmts()
 	if err := tx.Commit(); err != nil {
 		return failAll(fmt.Errorf("commit write: %w", err))
 	}

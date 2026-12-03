@@ -464,15 +464,18 @@ func TestSyncBackfillsADriveFromTheLog(t *testing.T) {
 }
 
 func TestSyncReadsALongSparseLogWithoutAHoleAndInOrder(t *testing.T) {
+	t.Parallel()
 	srv, a, b, _ := mesh(t)
 	const records = 2000
+	batch := make([]store.Record, records)
 	for i := range records {
 		drive := "d"
 		if i%3 == 2 {
 			drive = "other"
 		}
-		testutil.Post(t, a.st, store.Record{Drive: drive, Kind: kinds.Note, Text: fmt.Sprintf("note %d", i)})
+		batch[i] = store.Record{Drive: drive, Kind: kinds.Note, Text: fmt.Sprintf("note %d", i)}
 	}
+	testutil.PostAll(t, a.st, batch)
 	if _, err := a.node.Push(context.Background(), configs(t, a)); err != nil {
 		t.Fatal(err)
 	}
@@ -499,15 +502,18 @@ func TestSyncReadsALongSparseLogWithoutAHoleAndInOrder(t *testing.T) {
 }
 
 func TestSyncOfASparseLogReadsFewDuplicates(t *testing.T) {
+	t.Parallel()
 	srv, a, b, _ := mesh(t)
 	const records = 3000
+	batch := make([]store.Record, records)
 	for i := range records {
 		drive := "d"
 		if i%3 != 0 {
 			drive = "other"
 		}
-		testutil.Post(t, a.st, store.Record{Drive: drive, Kind: kinds.Note, Text: fmt.Sprintf("note %d", i)})
+		batch[i] = store.Record{Drive: drive, Kind: kinds.Note, Text: fmt.Sprintf("note %d", i)}
 	}
+	testutil.PostAll(t, a.st, batch)
 	if _, err := a.node.Push(context.Background(), configs(t, a)); err != nil {
 		t.Fatal(err)
 	}
@@ -528,11 +534,14 @@ func TestSyncOfASparseLogReadsFewDuplicates(t *testing.T) {
 }
 
 func TestASeedCutOffPartwayKeepsWhatItReadAndSyncReadsOnlyTheRest(t *testing.T) {
+	t.Parallel()
 	srv, a, b, _ := mesh(t)
 	const records = 500
+	batch := make([]store.Record, records)
 	for i := range records {
-		testutil.Post(t, a.st, store.Record{Kind: kinds.Note, Text: fmt.Sprintf("note %d of a long drive with enough text to fill a gzip block %d", i, i*i)})
+		batch[i] = store.Record{Kind: kinds.Note, Text: fmt.Sprintf("note %d of a long drive with enough text to fill a gzip block %d", i, i*i)}
 	}
+	testutil.PostAll(t, a.st, batch)
 	if _, err := a.node.Push(context.Background(), configs(t, a)); err != nil {
 		t.Fatal(err)
 	}
