@@ -22,6 +22,7 @@ type Loop struct {
 	st        *store.Store
 	id        e2e.Identity
 	onControl ControlHandler
+	onApply   func()
 }
 
 func NewLoop(home string, st *store.Store, id e2e.Identity) *Loop {
@@ -29,6 +30,9 @@ func NewLoop(home string, st *store.Store, id e2e.Identity) *Loop {
 }
 
 func (l *Loop) OnControl(h ControlHandler) { l.onControl = h }
+
+// OnApply registers a callback invoked after a pull inserts or releases records.
+func (l *Loop) OnApply(fn func()) { l.onApply = fn }
 
 type worker struct {
 	stop context.CancelFunc
@@ -136,7 +140,10 @@ func (l *Loop) pull(ctx context.Context, n *Node, _ []Config) error {
 	if err := n.Renew(ctx); err != nil {
 		slog.Warn("relay delegation renewal failed", "mesh", n.Config.Mesh, "err", err)
 	}
-	_, err := n.Pull(ctx, PullWait, l.onControl)
+	applied, err := n.Pull(ctx, PullWait, l.onControl)
+	if err == nil && l.onApply != nil && (applied.Inserted > 0 || applied.Released > 0) {
+		l.onApply()
+	}
 	return err
 }
 

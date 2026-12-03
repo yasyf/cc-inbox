@@ -26,6 +26,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/render"
+	"github.com/yasyf/cc-inbox/internal/steer"
 	"github.com/yasyf/cc-inbox/internal/store"
 )
 
@@ -560,10 +561,14 @@ func commitPosts(cmd *cobra.Command, st *store.Store, plans []postPlan) error {
 	if err != nil {
 		return err
 	}
+	var fresh []store.Record
 	for _, p := range plans {
 		for _, got := range posted[:len(p.write.Records)] {
 			if got.Record.Num, err = st.Number(cmd.Context(), got.Record); err != nil {
 				return fmt.Errorf("stored as seq %d, but cci cannot number it, so repost nothing: %v", got.Record.Seq, err) //nolint:errorlint // %v: a stored post's error must never read as unstored and be resent.
+			}
+			if !got.Duplicate {
+				fresh = append(fresh, got.Record)
 			}
 			if err := printPosted(cmd.OutOrStdout(), got.Record, got.Duplicate, p.asJSON); err != nil {
 				return err
@@ -576,7 +581,19 @@ func commitPosts(cmd *cobra.Command, st *store.Store, plans []postPlan) error {
 			}
 		}
 	}
+	autoSteerPosted(cmd.Context(), st, fresh)
 	return nil
+}
+
+func autoSteerPosted(ctx context.Context, st *store.Store, records []store.Record) {
+	if len(records) == 0 {
+		return
+	}
+	cfg := steer.ConfigFromEnv(func(name string) string { return getenv(ctx, name) })
+	if !cfg.Enabled() {
+		return
+	}
+	steer.DeliverRecords(ctx, st, records, SelfPeer(ctx).Session, cfg)
 }
 
 func readBatch(cmd *cobra.Command, path string) ([]byte, error) {

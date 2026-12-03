@@ -29,6 +29,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/pairing"
 	"github.com/yasyf/cc-inbox/internal/relay"
 	"github.com/yasyf/cc-inbox/internal/server"
+	"github.com/yasyf/cc-inbox/internal/steer"
 	"github.com/yasyf/cc-inbox/internal/store"
 	"github.com/yasyf/cc-inbox/internal/supervisor"
 	"github.com/yasyf/cc-inbox/internal/version"
@@ -174,7 +175,11 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 	if p.writes, err = newQueue(st); err != nil {
 		return nil, errors.Join(err, reads.Close(), st.Close())
 	}
-	p.writes.posted = feed.Kick
+	steerer := steer.NewWatcher(r.home, st, steer.ConfigFromEnv(os.Getenv))
+	p.writes.posted = func() {
+		feed.Kick()
+		steerer.Kick()
+	}
 	p.http.RegisterOnShutdown(feed.Close)
 	st.WriteThrough(p.writes)
 	var syncCtx context.Context
@@ -186,8 +191,12 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 	loops.Go(func() {
 		loop := relay.NewLoop(r.home, st, id)
 		loop.OnControl(pairing.Handler(r.home, st, id))
+		loop.OnApply(steerer.Kick)
 		loop.Run(syncCtx)
 	})
+	if steerer.Enabled() {
+		loops.Go(func() { steerer.Run(syncCtx) })
+	}
 	loops.Go(func() { up.Follow(syncCtx, UpgradeInterval) })
 	loops.Go(func() { maintainIndexes(syncCtx, r.home) })
 	loops.Go(func() { collect(syncCtx, st) })
