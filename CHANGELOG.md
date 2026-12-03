@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--to peer:<node>/<session uuid>` reaches a session on another node by its
+  full id without a local registry row for it, so a freshly enrolled node,
+  such as a Cursor VM, can post to a session it has never seen. A session id
+  prefix still has to resolve against the registry.
 - A pairing, enrollment or issuer grant that finds no approver says why, from
   synckitd's `why`, such as `no peer could approve consent: yasyf@forge
   unreachable`, so a tailnet outage no longer reads as a routing bug.

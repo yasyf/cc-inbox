@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/yasyf/cc-interact/procs"
@@ -778,6 +779,9 @@ func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string
 		origin = peers.LocalOrigin
 	}
 	session, agent, _ := strings.Cut(rest, "/")
+	if id, err := uuid.Parse(session); origin != peers.LocalOrigin && agent == "" && err == nil && id.String() == session {
+		return store.PeerAddressOn(origin, session), nil
+	}
 	v, err := onePeer(ctx, st, peers.Filter{Origin: origin, Session: session, Agent: agent, Root: agent == ""})
 	if errors.Is(err, sql.ErrNoRows) {
 		v, err = onePeer(ctx, st, peers.Filter{Origin: origin, Name: session, Root: true})
