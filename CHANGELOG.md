@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A pairing, enrollment or issuer grant that finds no approver says why, from
+  synckitd's `why`, such as `no peer could approve consent: yasyf@forge
+  unreachable`, so a tailnet outage no longer reads as a routing bug.
 - A session no longer hears each check run twice, or a skipped job at all.
   GitHub announces a check run it creates already finished with a `created`
   delivery whose status is `completed`, then a `completed` delivery with the

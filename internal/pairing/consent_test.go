@@ -73,3 +73,11 @@ func TestSynckitdVerdicts(t *testing.T) {
 		t.Fatal("an approval without an attestation was accepted")
 	}
 }
+
+func TestSynckitdUnavailableSaysWhy(t *testing.T) {
+	s, _ := fakeSynckitd(t, `{"verdict":"unavailable","routed":true,"why":"no peer could approve consent: yasyf@forge unreachable"}`)
+	_, err := s.Approve(context.Background(), Ask{Argv: []string{"cci"}})
+	if want := "pairing: no attended owner host could show the Touch ID prompt: no peer could approve consent: yasyf@forge unreachable"; !errors.Is(err, ErrUnavailable) || err.Error() != want {
+		t.Fatalf("err = %v; want %q", err, want)
+	}
+}
