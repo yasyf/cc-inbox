@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A session no longer hears each check run twice, or a skipped job at all.
+  GitHub announces a check run it creates already finished with a `created`
+  delivery whose status is `completed`, then a `completed` delivery with the
+  conclusion, and the claim route passed both; it now drops a `completed`
+  outcome and a `skipped` conclusion, as it drops a check still running.
 - A channel that goes deaf rewinds its session's hook cursors to the last
   record the session heard, so the PostToolUse hook delivers what the channel
   sent unheard instead of skipping it for good.

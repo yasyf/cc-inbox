@@ -238,6 +238,9 @@ func TestASessionHearsWhatHappensToThePullRequestsAndBuildsItClaims(t *testing.T
 	}
 	merged := github("pull_request", "merged", "abc123", store.PR{Repo: "o/r", Number: 7})
 	github("check", "in_progress", "abc123", store.PR{Repo: "o/r", Number: 7})
+	github("check", "completed", "abc123", store.PR{Repo: "o/r", Number: 7})
+	github("check", "skipped", "abc123", store.PR{Repo: "o/r", Number: 7})
+	github("check", "skipped", "abc123")
 	github("pull_request", "labeled", "abc123", store.PR{Repo: "o/r", Number: 7})
 	passed := github("check", "success", "abc123", store.PR{Repo: "o/r", Number: 7})
 	approved := github("review", "approved", "def456", store.PR{Repo: "x/y", Number: 7})

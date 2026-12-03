@@ -29,7 +29,7 @@ var (
 	githubRoute   = claimRoute{drive: "github", kind: string(kinds.Github)}
 	releaseRoute  = claimRoute{drive: "release", kind: string(kinds.Release)}
 	claimRoutes   = []claimRoute{ejectedRoute, mergedRoute, githubRoute, releaseRoute}
-	quietOutcomes = []string{"queued", "in_progress", "pending", "edited", "labeled", "unlabeled"}
+	quietOutcomes = []string{"queued", "in_progress", "pending", "completed", "skipped", "edited", "labeled", "unlabeled"}
 )
 
 type claimRoute struct{ drive, kind string }
