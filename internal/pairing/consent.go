@@ -44,6 +44,7 @@ func (s Synckitd) Approve(ctx context.Context, a Ask) (Attestation, error) {
 	}
 	var reply struct {
 		Verdict     string       `json:"verdict"`
+		Why         string       `json:"why"`
 		Routed      bool         `json:"routed"`
 		Attestation *Attestation `json:"attestation"`
 	}
@@ -55,6 +56,9 @@ func (s Synckitd) Approve(ctx context.Context, a Ask) (Attestation, error) {
 	case "denied":
 		return Attestation{}, ErrDenied
 	case "unavailable":
+		if reply.Why != "" {
+			return Attestation{}, fmt.Errorf("%w: %s", ErrUnavailable, reply.Why)
+		}
 		return Attestation{}, ErrUnavailable
 	default:
 		return Attestation{}, fmt.Errorf("synckitd consent request: unknown verdict %q", reply.Verdict)
