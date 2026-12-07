@@ -92,7 +92,9 @@ thread, so a bridge window that once posted `--lane root` and subscribes as
 `--reader owner-relay` hears and owes only owner-relay's records. Claiming a
 lane another live thread holds and never stood down is refused, as a second
 binder's post is. A post never defaults to `root`: the root passes `--lane root`, and
-an unnamed thread bound to no lane is refused. From
+an unnamed thread bound to no lane is refused. A post or close as `root` or
+`owner` with `--drive`, from a thread bound to nothing, is one-off and binds
+nothing; `cci drive use` or `cci subscribe` is how a root binds. From
 then every record addressed to the lane arrives as hook context after the
 next tool call, including records posted since the window started. A
 `head`, `review`, `state`, `claim` or `matrix` record arrives only
