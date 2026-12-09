@@ -28,7 +28,8 @@ with `--strict-mcp-config` and have no server by design: the CLI is their route.
   from the call. A field beside `records` fills in each item that lacks it,
   `attrs` key by key and `id` as `<id>#<place>`, and the list stores whole or
   not at all, so one refused item stores none and is named. No shell quoting.
-  Returns the new seqs.
+  Returns the new seqs, followed by one `warning:` line per unread addressed
+  lane when no live session reads it on its drive.
 - `read`: `seqs` each once, line then the rest of the body, within `budget`.
 - `inbox`: records new since your last inbox call; addressed ones whole,
   subscribed broadcasts cut to 160 characters.
@@ -36,7 +37,8 @@ with `--strict-mcp-config` and have no server by design: the CLI is their route.
   answers several pull requests in one call. Each query returns about 4 KB;
   `budget` raises it.
 - `close`: one record closing every seq in `seqs`, addressed to their writers,
-  as `<lane>@<drive>` for a writer on another drive.
+  as `<lane>@<drive>` for a writer on another drive; appends a `warning:` line
+  per unread addressed lane when no live session reads it.
 - `who`: the live sessions on the session's drive, or on `drive`.
 - `digest`: as the command.
 
@@ -56,6 +58,9 @@ file's path, and `cci post` prints that path. Read the file for the rest. Use `s
 status, `ask` for a question, `hold` for a stop, `go` for permission, and `opened`
 or `landed` for a PR event. Use `review` with `--outcome` for a rules-review verdict.
 Address lanes with `--to`; when an action needs the owner, use `--to owner`.
+When no live session reads an addressed lane on its drive, `cci post` still
+stores the record and prints one warning on stderr naming the lane, its drive,
+and when it was last seen (or `never seen`).
 A post that exits 75 was not stored: the bus is down. With `--lane` and
 `--drive` it is kept, and the next `cci post` that reaches the store stores it;
 without them, repost it once the bus answers. Never treat exit 75 as sent.
