@@ -67,6 +67,7 @@ const (
 	Github     Kind = "github"
 	Spawn      Kind = "spawn"
 	Disconnect Kind = "disconnect"
+	Bounced    Kind = "bounced"
 )
 
 const EphemeralTTL = 24 * time.Hour
@@ -138,6 +139,7 @@ var specs = map[Kind]Spec{
 	Github:     {TTL: ServiceTTL},
 	Spawn:      {},
 	Disconnect: {},
+	Bounced:    {},
 }
 
 var aliases = map[string]Kind{
