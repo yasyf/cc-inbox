@@ -792,7 +792,13 @@ func resolveRecipients(ctx context.Context, st *store.Store, drive string, to []
 				out[i], err = routeLane(t, drive, readers, notices)
 			}
 			if err == nil && registry && out[i] == t && kind != kinds.StandDown && (st.OwnerNode() || reach.Lane != "") {
-				err = noticeReach(notices, t, reach)
+				tagged := false
+				if !reach.Started {
+					tagged, err = tagReads(ctx, st, drive, t)
+				}
+				if err == nil && !tagged {
+					err = noticeReach(notices, t, reach)
+				}
 			}
 		}
 		if err != nil {
@@ -909,6 +915,11 @@ func refuseRetired(ctx context.Context, st *store.Store, drive, to string, reach
 	}
 	at := fmt.Sprintf("%s stood down at %s (#%d)", lane, render.Stamp(down.At, st.Now()), seq)
 	return &RetiredLane{line: fmt.Sprintf("REFUSED: --to %s: %s; post to %s", to, at, advice), to: to, down: at, heir: heir}
+}
+
+func tagReads(ctx context.Context, st *store.Store, drive, lane string) (bool, error) {
+	views, err := peers.Resolve(ctx, st, peers.Filter{Tag: "reads:" + lane + "@" + drive})
+	return len(views) > 0, err
 }
 
 func noticeReach(w io.Writer, to string, r store.Reach) error {

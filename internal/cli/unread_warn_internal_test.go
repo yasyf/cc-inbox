@@ -231,7 +231,8 @@ func TestUnreadLaneWarning(t *testing.T) {
 				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
 					t.Fatal(err)
 				}
-				warn := "cci: --to sibling: no live session reads sibling on drive demo, never seen; the record is stored and waits until one subscribes\n"
+				warn := "cci: --to sibling: no lane holds sibling; the first lane to register as sibling or sibling-<n> reads this\n" +
+					"cci: --to sibling: no live session reads sibling on drive demo, never seen; the record is stored and waits until one subscribes\n"
 				return "#1\n", warn, 1, []string{"sibling"}
 			},
 		},
@@ -247,7 +248,8 @@ func TestUnreadLaneWarning(t *testing.T) {
 				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker-1@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
 					t.Fatal(err)
 				}
-				warn := "cci: --to worker: no live session reads worker on drive demo, never seen; the record is stored and waits until one subscribes\n"
+				warn := "cci: --to worker: no lane holds worker; the first lane to register as worker or worker-<n> reads this\n" +
+					"cci: --to worker: no live session reads worker on drive demo, never seen; the record is stored and waits until one subscribes\n"
 				return "#1\n", warn, 1, []string{"worker"}
 			},
 		},
@@ -263,7 +265,8 @@ func TestUnreadLaneWarning(t *testing.T) {
 				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
 					t.Fatal(err)
 				}
-				warn := "cci: --to worker: no live session reads worker on drive other, never seen; the record is stored and waits until one subscribes\n"
+				warn := "cci: --to worker: no lane holds worker; the first lane to register as worker or worker-<n> reads this\n" +
+					"cci: --to worker: no live session reads worker on drive other, never seen; the record is stored and waits until one subscribes\n"
 				return "#1\n", warn, 1, []string{"worker"}
 			},
 		},
@@ -281,7 +284,8 @@ func TestUnreadLaneWarning(t *testing.T) {
 				}
 				seen := clock.Now()
 				clock.Advance(time.Minute)
-				warn := "cci: --to worker: no live session reads worker on drive demo, last seen " + render.Stamp(seen, clock.Now()) + "; the record is stored and waits until one subscribes\n"
+				warn := "cci: --to worker: no lane holds worker; the first lane to register as worker or worker-<n> reads this\n" +
+					"cci: --to worker: no live session reads worker on drive demo, last seen " + render.Stamp(seen, clock.Now()) + "; the record is stored and waits until one subscribes\n"
 				return "#1\n", warn, 1, []string{"worker"}
 			},
 		},
