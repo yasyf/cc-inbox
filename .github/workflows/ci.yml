@@ -664,6 +664,7 @@ jobs:
         with:
           name: rendered-text-cost-${{ matrix.os }}
           path: ${{ runner.temp }}/render-text-*.log
+          retention-days: 3
       - name: Post operation counts and scaling
         if: env.FULL_CI == 'true'
         run: |
@@ -1132,3 +1133,4 @@ jobs:
             ${{ runner.temp }}/cci-tail-candidate/checksums.txt
           if-no-files-found: error
           compression-level: 0
+          retention-days: 3
