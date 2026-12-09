@@ -313,6 +313,7 @@ func posted(out, errOut string, err error) (string, bool) {
 
 func unreadWarnings(errOut string) []string {
 	var out []string
+	seen := map[string]bool{}
 	for line := range strings.SplitSeq(errOut, "\n") {
 		body, ok := strings.CutPrefix(line, unreadNoticePrefix)
 		if !ok {
@@ -322,13 +323,22 @@ func unreadWarnings(errOut string) []string {
 		if !ok {
 			continue
 		}
-		target, _, ok := strings.Cut(trimmed, unreadNoticeMarker)
+		target, after, ok := strings.Cut(trimmed, unreadNoticeMarker)
 		if !ok || target == "" {
 			continue
 		}
-		if warning := "warning: " + strings.TrimPrefix(line, "cci: "); !slices.Contains(out, warning) {
-			out = append(out, warning)
+		key, _, ok := strings.Cut(after, ", ")
+		if !ok {
+			continue
 		}
+		if lane, drive, ok := strings.Cut(key, " on drive "); !ok || lane == "" || drive == "" {
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, "warning: "+strings.TrimPrefix(line, "cci: "))
 	}
 	return out
 }

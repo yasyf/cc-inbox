@@ -540,3 +540,26 @@ func TestMCPCloseIgnoresWarningMarkerInResolvedText(t *testing.T) {
 		t.Fatalf("close = %q, want 2", got)
 	}
 }
+
+func TestMCPPostBatchDedupsUnreadWarningAcrossBareAndQualifiedTargets(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, name := range peers.IdentityEnv {
+		t.Setenv(name, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CCI_AGENT_ID", "")
+
+	got := mustTool(t, "post", map[string]any{
+		"drive": "d", "lane": "operator", "kind": "note",
+		"records": []map[string]any{
+			{"text": "bare", "to": []string{"ghost"}},
+			{"text": "qualified", "to": []string{"ghost@d"}},
+		},
+	})
+	want := "1 2\nwarning: --to ghost: no live session reads ghost on drive d, never seen; the record is stored and waits until one subscribes"
+	if got != want {
+		t.Fatalf("post batch bare and qualified = %q, want %q", got, want)
+	}
+}
