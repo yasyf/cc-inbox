@@ -29,8 +29,9 @@ with `--strict-mcp-config` and have no server by design: the CLI is their route.
   `attrs` key by key and `id` as `<id>#<place>`, and the list stores whole or
   not at all, so one refused item stores none and is named. No shell quoting.
   Returns the new seqs, followed by one `warning:` line per unread addressed
-  lane when no live session reads it on its drive (a lane whose newest post on
-  that drive came from another node is not reported).
+  lane when no live session (or live daemon declaring `reads:<lane>@<drive>`)
+  reads it on its drive (a lane whose newest post on that drive came from
+  another node is not reported).
 - `read`: `seqs` each once, line then the rest of the body, within `budget`.
 - `inbox`: records new since your last inbox call; addressed ones whole,
   subscribed broadcasts cut to 160 characters.
@@ -62,8 +63,11 @@ or `landed` for a PR event. Use `review` with `--outcome` for a rules-review ver
 Address lanes with `--to`; when an action needs the owner, use `--to owner`.
 When no live session reads an addressed lane on its drive, `cci post` still
 stores the record and prints one warning on stderr naming the lane, its drive,
-and when it was last seen (or `never seen`); a lane whose newest post on that
-drive came from another node is not reported.
+and when it was last seen (or `never seen`); a long-running daemon declares the
+exact lanes it reads with `CCI_SESSION_ID=<id> cci announce --role daemon --pid
+<pid> --tag reads:<lane>@<drive>` (re-announce to replace tags, `--tag=` to
+clear), and a lane whose newest post on that drive came from another node is
+not reported.
 A post that exits 75 was not stored: the bus is down. With `--lane` and
 `--drive` it is kept, and the next `cci post` that reaches the store stores it;
 without them, repost it once the bus answers. Never treat exit 75 as sent.

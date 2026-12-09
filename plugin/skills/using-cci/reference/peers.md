@@ -26,8 +26,8 @@ slug, or the git common dir. Pass the trailing `uds:` address to `SendMessage`; 
 can run `cci who` even though they lack `ListAgents`. Without `--all`, a
 session whose process has ended is hidden; with it, the line reads
 `gone, last seen <time>`. Unnarrowed, or with `--drive` alone, `cci who` folds
-subagents and workflow agents that hold no lane, and sessions idle over an
-hour, into one `+N more` line; any other flag turns the fold off.
+subagents and workflow agents that hold no lane, sessions idle over an hour,
+and daemons into one `+N more` line; any other flag turns the fold off.
 
 Announce what this session is doing so the lines above carry it:
 
@@ -39,12 +39,13 @@ cci announce --lane root --drive demo   # this thread is the drive's coordinator
 The `SessionStart` hook, `cci drive use` and a lane's first post announce
 automatically. The role comes from the binding: `root`, `lane`, or
 `session`; a role, description or tag set by hand stays until the next
-explicit `cci announce` names a new one. The worktree, branch and `origin`
+explicit `cci announce` names a new one (passing `--tag` replaces the previous
+tag list, and `--tag=` clears it). The worktree, branch and `origin`
 slug come from git, and the Orca and long-running identity variables come
 from the environment. A codex lane announces under `CODEX_THREAD_ID` with
-the `codex` process as its window. `--role` overrides the inference; `desk`, `watcher` and
-`codex` are the other values in use. Each hook call refreshes the peer's
-`seen_at`. A subagent or teammate is its own peer: the plugin's hooks
+the `codex` process as its window. `--role` overrides the inference; `desk`,
+`watcher`, `codex` and `daemon` are the other values in use. Each hook call
+refreshes the peer's `seen_at`. A subagent or teammate is its own peer: the plugin's hooks
 announce it on its first tool call under its session and the harness's
 `agent_id`, name it from the harness's agent metadata, and retire it on
 `SubagentStop`. Its line cites it as `session=<session>/<agent name>`, and
@@ -53,6 +54,21 @@ is the root thread. Its own `cci` calls carry `CCI_AGENT_ID`, the payload's
 `agent_id` exported into each of its Bash commands, so its claims, lane
 binding and default cursor are its own. Without `CCI_AGENT_ID` a command
 acts as the root thread.
+
+A long-running daemon that follows a drive stream and routes records to its own
+lanes declares the exact lanes it reads with `--role daemon`, `--pid <pid>`,
+and repeatable `--tag reads:<lane>@<drive>`, keyed by a stable `CCI_SESSION_ID`:
+
+```bash
+CCI_SESSION_ID=my-daemon cci announce --role daemon --pid "$$" \
+  --tag reads:worker@demo --tag reads:helper@demo
+```
+
+Liveness follows `<pid>` (its process start time is recorded, so no heartbeat
+is needed and exit or pid reuse marks the row dead immediately). Re-announce
+with the updated `--tag` list whenever the daemon's lane set changes, or pass
+`--tag=` to clear it. `--role daemon` keeps the row out of unnarrowed `cci who`
+and workspace session adoption; `cci who --role daemon` lists it.
 
 ## Message a running Workflow agent
 
@@ -139,11 +155,13 @@ lane that has registered on the posting drive stays on it, whether or not a
 live session reads it right now. A bare lane that never registered there, but that a
 live thread reads in exactly one other drive, is addressed
 `<lane>@<that drive>` and the post says so on stderr; when live threads read it
-in several other drives, the post fails and names them. Whenever no live session
-reads an addressed lane on its drive (bare or `<lane>@<drive>`), the post still
-stores the record and warns on stderr with the lane, its drive, and when it was
-last seen (or `never seen`); a lane whose newest post on that drive came from
-another node is not reported. A session bound to a drive posts only on that drive, since a record
+in several other drives, the post fails and names them. Whenever no live
+session reads an addressed lane on its drive (bare or `<lane>@<drive>`), the
+post still stores the record and warns on stderr with the lane, its drive, and
+when it was last seen (or `never seen`); a live peer announcing
+`--tag reads:<lane>@<drive>` counts as an exact reader of that lane, and a lane
+whose newest post on that drive came from another node is not reported. A
+session bound to a drive posts only on that drive, since a record
 is written as a lane of its own drive: a post naming another `--drive` is
 refused, naming the same record with no `--drive` and `--to <lane>@<that
 drive>`. A post with `CCI_PARENT_SESSION` set, made for its parent session,
