@@ -983,54 +983,14 @@ func noticeUnread(ctx context.Context, st *store.Store, drive string, to []strin
 	if err != nil {
 		return err
 	}
-	aliases := map[[2]string][]string{}
-	answers := func(v peers.View, target string) (bool, error) {
-		if store.AnswersTo(v.Lane, target) {
-			return true, nil
-		}
-		key := [2]string{v.Drive, v.Lane}
-		list, ok := aliases[key]
-		if !ok {
-			var err error
-			list, err = st.ReaderAliases(ctx, v.Drive, v.Lane)
-			if err != nil {
-				return false, err
-			}
-			aliases[key] = list
-		}
-		return slices.Contains(list, target), nil
-	}
+	readers := peers.NewReaders(st, views)
 	now := st.Now()
 	for _, target := range targets {
-		readsTag := "reads:" + target.lane + "@" + target.drive
-		var live bool
-		var last time.Time
-		for _, v := range views {
-			matched := slices.Contains(v.Tags, readsTag)
-			if !matched && v.Drive == target.drive && v.Lane != "" {
-				if matched, err = answers(v, target.lane); err != nil {
-					return err
-				}
-			}
-			if !matched {
-				continue
-			}
-			if v.Live {
-				live = true
-				break
-			}
-			if at := v.LastSeen(); at.After(last) {
-				last = at
-			}
-		}
-		if live {
-			continue
-		}
-		newest, found, err := st.NewestOfLane(ctx, target.drive, target.lane)
+		read, last, err := readers.Read(ctx, target.drive, target.lane)
 		if err != nil {
 			return err
 		}
-		if found && newest.Origin != "" {
+		if read {
 			continue
 		}
 		when := "never seen"
