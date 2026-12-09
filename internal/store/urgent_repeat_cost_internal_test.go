@@ -3,7 +3,6 @@ package store
 import (
 	"fmt"
 	"math/bits"
-	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -15,7 +14,9 @@ import (
 	"github.com/yasyf/cc-inbox/internal/kinds"
 )
 
-func TestUrgentRepeatIndexDiagnostic(t *testing.T) {
+// The shipped records_urgent_repeat index keeps an urgent subscription's
+// repeat lookup logarithmic in history.
+func TestUrgentRepeatIndexQueryWork(t *testing.T) {
 	for _, population := range []int{32, 10000} {
 		t.Run(fmt.Sprint(population), func(t *testing.T) {
 			var comparisons atomic.Int64
@@ -45,50 +46,23 @@ VALUES ('d','worker','urgent',?,'selected','selected-topic','["root"]','post','u
 			filter.After = int64(population)
 			filter.Limit = 500
 			bound := int64(5*bits.Len(uint(population)) + 8)
-			var baseline []Record
-			for _, index := range []struct {
-				name, sql, planIndex string
-			}{
-				{"canonical", "", "records_urgent_repeat"},
-				{"stock", "DROP INDEX IF EXISTS records_urgent_repeat", ""},
-				{"sequence", "CREATE INDEX urgent_repeat_trial ON records(drive,lane,kind,topic,seq,at)", "urgent_repeat_trial"},
-				{"time", "CREATE INDEX urgent_repeat_trial ON records(drive,lane,kind,topic,at,seq)", "urgent_repeat_trial"},
-			} {
-				if index.sql != "" {
-					if _, err := st.db.ExecContext(ctx, index.sql); err != nil {
-						t.Fatal(err)
-					}
-				}
-				comparisons.Store(0)
-				got, err := st.Query(ctx, filter)
-				work := comparisons.Load()
-				if err != nil || len(got) != 1 || got[0].Seq != int64(population+1) {
-					t.Fatalf("index=%s records=%v err=%v", index.name, got, err)
-				}
-				if baseline == nil {
-					baseline = got
-				} else if !reflect.DeepEqual(got, baseline) {
-					t.Fatalf("index=%s changed complete records", index.name)
-				}
-				query, args := st.selection(filter)
-				plan := queryPlan(ctx, t, st, query, args...)
-				t.Logf("URGENT_REPEAT_WORK history=%d index=%s drive_topic_comparisons=%d bound=%d plan=%v", population, index.name, work, bound, plan)
-				if work == 0 {
-					t.Fatalf("urgent repeat comparison counter inactive: history=%d index=%s", population, index.name)
-				}
-				if index.name != "stock" && work > bound {
-					t.Errorf("URGENT_REPEAT_BOUND_EXCEEDED history=%d index=%s drive_topic_comparisons=%d bound=%d", population, index.name, work, bound)
-				}
-				if index.planIndex != "" {
-					if !strings.Contains(strings.Join(plan, "\n"), "SEARCH prior USING COVERING INDEX "+index.planIndex) {
-						t.Errorf("index=%s repeat lookup did not select trial index: %v", index.name, plan)
-					}
-				}
-				if index.name == "sequence" || index.name == "time" {
-					if _, err := st.db.ExecContext(ctx, "DROP INDEX urgent_repeat_trial"); err != nil {
-						t.Fatal(err)
-					}
-				}
+			comparisons.Store(0)
+			got, err := st.Query(ctx, filter)
+			work := comparisons.Load()
+			if err != nil || len(got) != 1 || got[0].Seq != int64(population+1) {
+				t.Fatalf("records=%v err=%v", got, err)
+			}
+			query, args := st.selection(filter)
+			plan := queryPlan(ctx, t, st, query, args...)
+			t.Logf("URGENT_REPEAT_WORK history=%d drive_topic_comparisons=%d bound=%d plan=%v", population, work, bound, plan)
+			if work == 0 {
+				t.Fatalf("urgent repeat comparison counter inactive: history=%d", population)
+			}
+			if work > bound {
+				t.Errorf("URGENT_REPEAT_BOUND_EXCEEDED history=%d drive_topic_comparisons=%d bound=%d", population, work, bound)
+			}
+			if !strings.Contains(strings.Join(plan, "\n"), "SEARCH prior USING COVERING INDEX records_urgent_repeat") {
+				t.Errorf("repeat lookup did not select records_urgent_repeat: %v", plan)
 			}
 		})
 	}
