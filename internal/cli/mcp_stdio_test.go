@@ -55,7 +55,7 @@ func TestSelfPeerSupportsCursorAndGrokSessions(t *testing.T) {
 	})
 
 	t.Run("CURSOR_AGENT_SOCKET resolves bcId", func(t *testing.T) {
-		sock := filepath.Join(t.TempDir(), "cursor.sock")
+		sock := filepath.Join(shortTempDir(t), "cursor.sock")
 		ln, err := net.Listen("unix", sock)
 		if err != nil {
 			t.Fatal(err)
@@ -74,6 +74,17 @@ func TestSelfPeerSupportsCursorAndGrokSessions(t *testing.T) {
 			t.Fatalf("SelfPeer = %q, want bc-cloud-99", got)
 		}
 	})
+}
+
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	// t.TempDir and os.TempDir on macOS overflow the 104-byte unix socket sun_path.
+	dir, err := os.MkdirTemp("/tmp", "cci-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 func startMCPStdioSession(t *testing.T, args ...string) (sendAndRecv func(string) map[string]any, notify func(string), closeAndWait func()) {
@@ -247,7 +258,7 @@ func TestMCPStdioExplicitDriveAndLaneFlags(t *testing.T) {
 }
 
 func TestMCPStdioBridgesOverDaemonUnixSocket(t *testing.T) {
-	home := t.TempDir()
+	home := shortTempDir(t)
 	ws := filepath.Join(t.TempDir(), "repo")
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)

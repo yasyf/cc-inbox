@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -161,12 +160,8 @@ SELECT 'd','history','answer',x,'unrelated',1000000+x,'other-'||x,'post','noise-
 				if !strings.Contains(out.String(), "delivery trigger") || strings.Contains(out.String(), "selected question") == resolved {
 					t.Fatalf("actual hook output=%s", out.String())
 				}
-				want := int64(2)
-				if os.Getenv("CCI_HOOK_OWED_EXPECT_GLOBAL") == "1" {
-					want += int64(history)
-				}
-				if got := reads.Load(); got != want {
-					t.Fatalf("hook owed refs_reads=%d want=%d history=%d", got, want, history)
+				if got := reads.Load(); got != 2 {
+					t.Fatalf("hook owed refs_reads=%d want=2 history=%d", got, history)
 				}
 				t.Logf("HOOK_OWED_WORK history=%d cross_drive_resolved=%t actual_refs_reads=%d output_bytes=%d", history, resolved, reads.Load(), out.Len())
 			})

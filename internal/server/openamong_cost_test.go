@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -101,7 +100,6 @@ func openAmongCountRefs(t *testing.T, db *sql.DB) *atomic.Int64 {
 
 func TestOpenAmongHTTPHistoryBaseline(t *testing.T) {
 	t.Parallel()
-	global := os.Getenv("CCI_OPENAMONG_EXPECT_GLOBAL_HISTORY") == "1"
 	for _, history := range []int{32, 10000} {
 		for _, resolved := range []bool{false, true} {
 			t.Run(fmt.Sprintf("history=%d/cross-drive-resolved=%t", history, resolved), func(t *testing.T) {
@@ -142,12 +140,8 @@ VALUES ('foreign','other','note',2,'cross-drive resolver','[1]','post','resolver
 				if response.Code != http.StatusOK || len(records) != 1 || records[0].Seq != 1 || records[0].Status != wantStatus {
 					t.Fatalf("HTTP records = %d %s, want selected #1 %s", response.Code, response.Body.String(), wantStatus)
 				}
-				wantReads := int64(2)
-				if global {
-					wantReads += int64(history)
-				}
-				if got := reads.Load(); got != wantReads {
-					t.Fatalf("actual HTTP annotation refs reads=%d, want%d with global=%t", got, wantReads, global)
+				if got := reads.Load(); got != 2 {
+					t.Fatalf("actual HTTP annotation refs reads=%d, want 2", got)
 				}
 				t.Logf("OPENAMONG_BASELINE history=%d selected=1 cross_drive_resolved=%t refs_reads=%d", history, resolved, reads.Load())
 				reads.Store(0)
@@ -157,12 +151,8 @@ VALUES ('foreign','other','note',2,'cross-drive resolver','[1]','post','resolver
 					t.Fatalf("empty HTTP result = %d %s refs_reads=%d, want [] and0reads", response.Code, response.Body.String(), reads.Load())
 				}
 				open, err := st.OpenAmong(context.Background(), "d", nil)
-				wantEmptyReads := int64(0)
-				if global {
-					wantEmptyReads = int64(history)
-				}
-				if err != nil || len(open) != 0 || reads.Load() != wantEmptyReads {
-					t.Fatalf("empty direct OpenAmong = %+v %v refs_reads=%d, want empty and%d", open, err, reads.Load(), history)
+				if err != nil || len(open) != 0 || reads.Load() != 0 {
+					t.Fatalf("empty direct OpenAmong = %+v %v refs_reads=%d, want empty and 0", open, err, reads.Load())
 				}
 				t.Logf("OPENAMONG_EMPTY_BASELINE history=%d http_refs_reads=0 direct_refs_reads=%d", history, reads.Load())
 			})
@@ -172,7 +162,6 @@ VALUES ('foreign','other','note',2,'cross-drive resolver','[1]','post','resolver
 
 func TestOpenAmongUnrelatedCorruptionBaseline(t *testing.T) {
 	t.Parallel()
-	global := os.Getenv("CCI_OPENAMONG_EXPECT_GLOBAL_HISTORY") == "1"
 	for _, field := range []string{"recipients", "refs", "fields", "also_resolves"} {
 		for _, selected := range []string{"unrelated", "closer", "opener"} {
 			t.Run(field+"/"+selected, func(t *testing.T) {
@@ -194,7 +183,7 @@ func TestOpenAmongUnrelatedCorruptionBaseline(t *testing.T) {
 				handler := server.New(st, time.Second).Handler()
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/records?drive=d&kind=ask&limit=1", nil))
-				if global || selected != "unrelated" {
+				if selected != "unrelated" {
 					var failure map[string]string
 					if err := json.Unmarshal(response.Body.Bytes(), &failure); err != nil {
 						t.Fatal(err)
@@ -212,18 +201,10 @@ func TestOpenAmongUnrelatedCorruptionBaseline(t *testing.T) {
 					}
 				}
 				open, err := st.OpenAmong(context.Background(), "d", nil)
-				if global && selected != "opener" {
-					if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("decode %s of #2", field)) {
-						t.Fatalf("empty global read error=%v", err)
-					}
-				} else if global && selected == "opener" && field == "also_resolves" {
-					if err == nil {
-						t.Fatal("global empty resolver JSON error missing")
-					}
-				} else if err != nil || len(open) != 0 {
+				if err != nil || len(open) != 0 {
 					t.Fatalf("empty selection=%+v %v", open, err)
 				}
-				t.Logf("OPENAMONG_CORRUPTION field=%s scope=%s global=%t http_status=%d", field, selected, global, response.Code)
+				t.Logf("OPENAMONG_CORRUPTION field=%s scope=%s http_status=%d", field, selected, response.Code)
 			})
 		}
 	}

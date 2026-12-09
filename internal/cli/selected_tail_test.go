@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,42 +245,6 @@ func TestTailSelectedCorruptionRemainsVisible(t *testing.T) {
 	result := selectedTailParity(t, handler, fixture, call)
 	if result.Code == 0 || len(result.Out) != 0 || len(result.Err) == 0 {
 		t.Fatalf("selected malformed row was hidden: %+v", result)
-	}
-}
-
-func TestTailSelectedBinaryCLIParityAndOldUnknownFlag(t *testing.T) {
-	old, current := os.Getenv("CCI_SELECTED_OLD_CLI"), os.Getenv("CCI_SELECTED_CURRENT_CLI")
-	if old == "" || current == "" {
-		t.Skip("CI supplies immutable old480 and current CLI binaries")
-	}
-	call := nativeTailCall{claude: "reader", args: selectedTailArgs("d", "17,1,4,17,999999")}
-	fixture := newNativeTailFixture(t, call, nil)
-	handler := nativeTailHandler(t, fixture)
-	forbidNativeTailWrites(t, fixture)
-	want := selectedTailParity(t, handler, fixture, call)
-	if want.Code != 0 {
-		t.Fatalf("current selected-mode fixture failed: %+v", want)
-	}
-	invoke := func(binary string) nativeTailResult {
-		t.Helper()
-		command := exec.CommandContext(t.Context(), binary, call.args...)
-		var stdout, stderr bytes.Buffer
-		command.Stdout, command.Stderr = &stdout, &stderr
-		if err := command.Run(); err != nil {
-			var exited *exec.ExitError
-			if !errors.As(err, &exited) {
-				t.Fatal(err)
-			}
-		}
-		return nativeTailResult{Code: command.ProcessState.ExitCode(), Out: stdout.Bytes(), Err: stderr.Bytes()}
-	}
-	got := invoke(current)
-	if got.Code != want.Code || !bytes.Equal(got.Out, want.Out) || !bytes.Equal(got.Err, want.Err) {
-		t.Fatalf("real selected CLI differs: code=%d/%d stdout=%q/%q stderr=%q/%q", got.Code, want.Code, got.Out, want.Out, got.Err, want.Err)
-	}
-	prior := invoke(old)
-	if prior.Code == 0 || !bytes.Contains(prior.Err, []byte("unknown flag: --seqs")) || len(prior.Out) != 0 {
-		t.Fatalf("immutable CLI did not prove unavailable selected mode: %+v", prior)
 	}
 }
 

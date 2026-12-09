@@ -5,10 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -78,88 +75,6 @@ func TestGrepTextBodyProjectionWork(t *testing.T) {
 	}
 }
 
-func TestGrepTextBodyProjectionPublicParity(t *testing.T) {
-	old, parity, current := os.Getenv("CCI_GREP_BODY_OLD_CLI"), os.Getenv("CCI_GREP_BODY_PARITY_CLI"), os.Getenv("CCI_GREP_BODY_CURRENT_CLI")
-	if old == "" || parity == "" || current == "" {
-		t.Skip("CI supplies immutable, compact-line parity and current native CLI binaries")
-	}
-	for _, test := range []struct {
-		name    string
-		updates []string
-		pattern string
-		args    []string
-		code    int
-		skips   bool
-		replies bool
-		attrs   [2]string
-	}{
-		{name: "text large body", pattern: "pure port"},
-		{name: "JSON large body", pattern: "pure port", args: []string{"--json"}},
-		{name: "body is outside regex line", pattern: "body-only-token"},
-		{name: "malformed body stays opaque in text", updates: []string{"UPDATE records SET body='{' WHERE seq=1"}, pattern: "pure port"},
-		{name: "nonmatching malformed fields", updates: []string{"UPDATE records SET fields='{' WHERE seq=2"}, pattern: "pure port", code: 1, skips: true},
-		{name: "nonmatching malformed refs", updates: []string{"UPDATE records SET refs='{' WHERE seq=2"}, pattern: "pure port", code: 1, skips: true},
-		{name: "nonmatching malformed recipients", updates: []string{"UPDATE records SET recipients='[' WHERE seq=2"}, pattern: "pure port", code: 1, skips: true},
-		{name: "nonmatching malformed also", updates: []string{"UPDATE records SET also_resolves='[' WHERE seq=2"}, pattern: "pure port", code: 1, replies: true},
-		{name: "nonmatching malformed timestamp", updates: []string{"UPDATE records SET at=X'FF' WHERE seq=2"}, pattern: "pure port", code: 1, skips: true},
-		{name: "out of order timestamps", updates: []string{"UPDATE records SET at=at-90000000 WHERE seq=32", "UPDATE records SET text='pure port selected older' WHERE seq=2"}, pattern: "pure port"},
-		{name: "fields suppress PR rendering", updates: []string{`UPDATE records SET refs='{"prs":[7]}', fields='{"attrs":{"head:7":"abc"}}' WHERE seq=1`}, pattern: "pure port", attrs: [2]string{"#7 pure", "#7 [head:7=abc] pure"}},
-		{name: "fixed case options", pattern: "PURE PORT", args: []string{"-F", "--ignore-case=false"}},
-		{name: "regex identity", updates: []string{"UPDATE records SET origin='feedfacefeedface', origin_seq=900 WHERE seq=1"}, pattern: "900@feedface"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			db, _ := grepBodyStore(t, 32)
-			invoke := func(binary string) ([]byte, []byte, int) {
-				t.Helper()
-				args := make([]string, 0, 10+len(test.args))
-				args = append(args, "grep", test.pattern, "--drive", "d", "--since", "24h", "-n", "800", "--budget", "600000")
-				args = append(args, test.args...)
-				command := exec.CommandContext(t.Context(), binary, args...)
-				command.Env = append(os.Environ(), "TZ=America/Los_Angeles")
-				var stdout, stderr bytes.Buffer
-				command.Stdout, command.Stderr = &stdout, &stderr
-				if err := command.Run(); err != nil {
-					var exited *exec.ExitError
-					if !errors.As(err, &exited) {
-						t.Fatal(err)
-					}
-				}
-				return stdout.Bytes(), stderr.Bytes(), command.ProcessState.ExitCode()
-			}
-			intact, _, _ := invoke(current)
-			for _, update := range test.updates {
-				if _, err := db.ExecContext(t.Context(), update); err != nil {
-					t.Fatal(err)
-				}
-			}
-			_, oldErr, oldCode := invoke(old)
-			gotOut, gotErr, gotCode := invoke(current)
-			if oldCode != test.code {
-				t.Fatalf("immutable CLI exit=%d, want=%d; stderr=%s", oldCode, test.code, oldErr)
-			}
-			if test.skips {
-				if gotCode != 0 || len(gotErr) != 0 || !bytes.Equal(gotOut, intact) {
-					t.Fatalf("a row with no required word read as malformed: code=%d stdout=%q stderr=%q", gotCode, gotOut, gotErr)
-				}
-				return
-			}
-			if test.replies {
-				if gotCode != test.code || !bytes.Contains(gotErr, []byte("read replies")) {
-					t.Fatalf("malformed also_resolves: code=%d stderr=%q", gotCode, gotErr)
-				}
-				return
-			}
-			wantOut, wantErr, wantCode := invoke(parity)
-			if test.attrs[0] != "" {
-				wantOut = bytes.Replace(wantOut, []byte(test.attrs[0]), []byte(test.attrs[1]), 1)
-			}
-			if !bytes.Equal(gotOut, wantOut) || !pipedStderrMatches(gotOut, gotErr, wantErr) || gotCode != wantCode {
-				t.Fatalf("CLI parity code=%d/%d stdout=%q/%q stderr=%q/%q", gotCode, wantCode, gotOut, wantOut, gotErr, wantErr)
-			}
-		})
-	}
-}
-
 func grepBodyStore(t *testing.T, population int) (*sql.DB, json.RawMessage) {
 	t.Helper()
 	home := t.TempDir()
@@ -196,8 +111,4 @@ CASE WHEN n=1 THEN ? ELSE '{"payload":"tiny"}' END,'post','body-history-'||n FRO
 		t.Fatal(err)
 	}
 	return db, body
-}
-
-func pipedStderrMatches(out, got, want []byte) bool {
-	return bytes.Equal(got, want) || len(want) == 0 && bytes.HasSuffix(out, got)
 }

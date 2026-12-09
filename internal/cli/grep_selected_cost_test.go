@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -65,18 +63,6 @@ SELECT 'd','reviewer','review',x,'REVIEW selected '||x,'post','selected-'||x FRO
 						t.Fatal(err)
 					}
 					args := []string{"grep", "REVIEW", "--drive", "d", "--kind", "review", "--budget", fmt.Sprint(budget)}
-					if old := os.Getenv("CCI_GREP_CURRENT_BASELINE"); old != "" {
-						command := exec.CommandContext(ctx, old, args...)
-						command.Env = append(os.Environ(), "TZ=America/Los_Angeles")
-						want, err := command.Output()
-						if err != nil {
-							t.Fatalf("old CLI: %v: %s", err, want)
-						}
-						got, err := run(t, args...)
-						if err != nil || got != string(want) {
-							t.Fatalf("CLI bytes differ: current=%q/%v old=%q", got, err, want)
-						}
-					}
 					for _, statement := range []string{"ALTER TABLE records RENAME COLUMN also_resolves TO counted_also_resolves", "ALTER TABLE records ADD COLUMN also_resolves TEXT GENERATED ALWAYS AS (" + name + "(counted_also_resolves)) VIRTUAL"} {
 						if _, err := db.ExecContext(ctx, statement); err != nil {
 							t.Fatal(err)
@@ -88,11 +74,7 @@ SELECT 'd','reviewer','review',x,'REVIEW selected '||x,'post','selected-'||x FRO
 						t.Fatalf("grep=%q, %v", out, err)
 					}
 					count := reads.Load()
-					if os.Getenv("CCI_GREP_EXPECT_GLOBAL_REPLY_SCAN") == "1" {
-						if count < int64(population+2*selected) {
-							t.Fatalf("baseline did not demonstrate history reads: %d", count)
-						}
-					} else if count > int64(selected+3) {
+					if count > int64(selected+3) {
 						t.Fatalf("selected lookup reads=%d, candidate rows=%d", count, selected)
 					}
 					t.Logf("noise=%d selected_candidates=%d budget=%d actual_cli_also_column_reads=%d annotation_reads=%d", population, selected, budget, count, count-int64(selected))

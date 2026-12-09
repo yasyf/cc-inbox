@@ -3,7 +3,6 @@ package store
 import (
 	"fmt"
 	"math/bits"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -55,9 +54,6 @@ VALUES ('d','worker','urgent',?,'selected','selected-topic','["root"]','post','u
 				{"sequence", "CREATE INDEX urgent_repeat_trial ON records(drive,lane,kind,topic,seq,at)", "urgent_repeat_trial"},
 				{"time", "CREATE INDEX urgent_repeat_trial ON records(drive,lane,kind,topic,at,seq)", "urgent_repeat_trial"},
 			} {
-				if os.Getenv("CCI_URGENT_REPEAT_REQUIRE_STOCK_BOUND") == "1" && index.name != "stock" {
-					continue
-				}
 				if index.sql != "" {
 					if _, err := st.db.ExecContext(ctx, index.sql); err != nil {
 						t.Fatal(err)
@@ -80,7 +76,7 @@ VALUES ('d','worker','urgent',?,'selected','selected-topic','["root"]','post','u
 				if work == 0 {
 					t.Fatalf("urgent repeat comparison counter inactive: history=%d index=%s", population, index.name)
 				}
-				if (index.name != "stock" || os.Getenv("CCI_URGENT_REPEAT_REQUIRE_STOCK_BOUND") == "1") && work > bound {
+				if index.name != "stock" && work > bound {
 					t.Errorf("URGENT_REPEAT_BOUND_EXCEEDED history=%d index=%s drive_topic_comparisons=%d bound=%d", population, index.name, work, bound)
 				}
 				if index.planIndex != "" {

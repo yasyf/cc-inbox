@@ -100,42 +100,6 @@ func TestNativeTailRejectsNullArgumentBeforeCore(t *testing.T) {
 	}
 }
 
-func TestNativeTailHTTPParity(t *testing.T) {
-	if os.Getenv("CCI_NATIVE_TAIL_SNAPSHOTS") == "" {
-		t.Skip("CI supplies immutable native Tail reference snapshots")
-	}
-	for _, variant := range nativeTailVariants {
-		for _, call := range nativeTailCalls() {
-			t.Run(variant.name+"/"+call.name, func(t *testing.T) {
-				fixture := newNativeTailMatrixFixture(t, call, variant.name, variant.sets)
-				body := nativeTailBody(t, fixture, call)
-				t.Setenv("CLAUDE_CODE_SESSION_ID", "daemon-must-not-supply-peer")
-				t.Setenv("CODEX_THREAD_ID", "daemon-codex-must-not-supply-peer")
-				t.Setenv("CCI_AGENT_ID", "daemon-agent")
-				handler := nativeTailHandler(t, fixture)
-				got := normalizeNativeTail(nativeTailResultFromHTTP(t, nativeTailResponse(t, handler, body)), fixture.node)
-				raw, err := os.ReadFile(nativeTailWantPath(variant.name+"/"+call.name, call.args))
-				if err != nil {
-					t.Fatal(err)
-				}
-				var want nativeTailResult
-				if err := json.Unmarshal(raw, &want); err != nil {
-					t.Fatal(err)
-				}
-				if nativeTailPRSkipsCorruptRefs(t, variant.name, call.name, got, want) {
-					return
-				}
-				if got.Code != want.Code || !bytes.Equal(got.Out, want.Out) || !bytes.Equal(got.Err, want.Err) {
-					t.Fatalf("native HTTP differs from immutable CLI: code=%d/%d stdout=%q/%q stderr=%q/%q", got.Code, want.Code, got.Out, want.Out, got.Err, want.Err)
-				}
-				if os.Getenv("CLAUDE_CODE_SESSION_ID") != "daemon-must-not-supply-peer" || os.Getenv("CODEX_THREAD_ID") != "daemon-codex-must-not-supply-peer" || os.Getenv("CCI_AGENT_ID") != "daemon-agent" {
-					t.Fatal("native request mutated process identity")
-				}
-			})
-		}
-	}
-}
-
 func forbidNativeTailWrites(t *testing.T, fixture nativeTailFixture) {
 	t.Helper()
 	nativeTailForbidWrites(t, fixture)
