@@ -68,6 +68,9 @@ exact lanes it reads with `CCI_SESSION_ID=<id> cci announce --role daemon --pid
 <pid> --tag reads:<lane>@<drive>` (re-announce to replace tags, `--tag=` to
 clear), and a lane whose newest post on that drive came from another node is
 not reported.
+If the last live session reading an addressed lane ends later, the cci daemon
+bounces each open ask, blocker, or question-ending decide back to its writer as
+a `bounced` record.
 A post that exits 75 was not stored: the bus is down. With `--lane` and
 `--drive` it is kept, and the next `cci post` that reaches the store stores it;
 without them, repost it once the bus answers. Never treat exit 75 as sent.

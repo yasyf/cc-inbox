@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- When the last live session reading a lane ends or lapses, the cci daemon
+  posts one `bounced` record from `registry` back to the writer of each open
+  `ask`, `blocker`, or question-ending `decide` addressed to that lane, `--re`
+  the ask, about a minute later (after two consecutive 30-second sweeps see it
+  unread). Each ask is bounced at most once and stays open for its writer to
+  redirect or withdraw; a lane the daemon never saw read is not bounced.
 - `cci announce --pid <pid>` ties a peer row's liveness to that process's
   lifetime with no heartbeat, and `--role daemon` marks a long-running daemon
   so unnarrowed `cci who` folds it and workspace session resolution skips it.
