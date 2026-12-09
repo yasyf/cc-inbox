@@ -39,9 +39,12 @@ func channelSession(t *testing.T, wired bool) *channelFixture {
 
 func (f *channelFixture) notice() string {
 	f.t.Helper()
-	note, err := hook.NoticeChannel(context.Background(), f.st, hook.Payload{SessionID: "s1"}, func(int) bool { return f.wired }, func(dir, terminal string) {
-		f.reached = append(f.reached, dir+" "+terminal)
-	})
+	return f.check(func(dir, terminal string) { f.reached = append(f.reached, dir+" "+terminal) })
+}
+
+func (f *channelFixture) check(reconnect func(orcaDir, terminal string)) string {
+	f.t.Helper()
+	note, err := hook.NoticeChannel(context.Background(), f.st, hook.Payload{SessionID: "s1"}, func(int) bool { return f.wired }, reconnect)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -95,6 +98,21 @@ func TestAServerThatStopsOpensOneBlockerAndClosesItWhenBack(t *testing.T) {
 	}
 	if _, open, err := f.st.ChannelOutage(f.window); err != nil || open {
 		t.Fatalf("outage after the server came back: open %v, err %v", open, err)
+	}
+}
+
+func TestAToolCallOpensTheBlockerAndLeavesTheReconnectToTheTurnsEnd(t *testing.T) {
+	f := channelSession(t, true)
+	if err := f.st.BeatChannel(f.window); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(3 * time.Minute)
+	if note := f.check(nil); !strings.Contains(note, "down") || len(f.blockers()) != 1 {
+		t.Fatalf("a tool call on a stopped server: note %q, blockers %v; want the session told and one blocker", note, f.blockers())
+	}
+	f.clock.Advance(time.Minute)
+	if f.notice(); len(f.blockers()) != 1 || !slices.Equal(f.reached, []string{"/orca/bin term_1"}) {
+		t.Fatalf("the turn's end: %d blockers, reconnects %v; want the same blocker and one reconnect", len(f.blockers()), f.reached)
 	}
 }
 
