@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -21,7 +20,6 @@ import (
 var tailCounterID atomic.Uint64
 
 func TestTailRecipientHistoryBaseline(t *testing.T) {
-	global := os.Getenv("CCI_TAIL_EXPECT_GLOBAL_SCANS") == "1"
 	for _, population := range []int{32, 10000} {
 		for _, peer := range []bool{false, true} {
 			t.Run(fmt.Sprintf("irrelevant=%d/peer=%t", population, peer), func(t *testing.T) {
@@ -50,23 +48,19 @@ func TestTailRecipientHistoryBaseline(t *testing.T) {
 				}
 				tailCostOutput(t, out, want, "")
 				got, wantReads := reads.Load(), int64(1)
-				switch {
-				case peer && global:
-					wantReads = int64(2*population + 3)
-				case peer:
+				if peer {
 					wantReads = 3
 				}
 				if got != wantReads {
-					t.Fatalf("recipient reads = %d for irrelevant=%d peer=%t global=%t, want %d", got, population, peer, global, wantReads)
+					t.Fatalf("recipient reads = %d for irrelevant=%d peer=%t, want %d", got, population, peer, wantReads)
 				}
-				t.Logf("actual_tail irrelevant=%d peer=%t global=%t output_rows=%d recipient_column_reads=%d", population, peer, global, len(want), got)
+				t.Logf("actual_tail irrelevant=%d peer=%t output_rows=%d recipient_column_reads=%d", population, peer, len(want), got)
 			})
 		}
 	}
 }
 
 func TestTailResolverHistoryBaseline(t *testing.T) {
-	global := os.Getenv("CCI_TAIL_EXPECT_GLOBAL_SCANS") == "1"
 	for _, population := range []int{32, 10000} {
 		t.Run(fmt.Sprintf("irrelevant=%d", population), func(t *testing.T) {
 			db := tailCostStore(t)
@@ -84,14 +78,10 @@ func TestTailResolverHistoryBaseline(t *testing.T) {
 				t.Fatal(err)
 			}
 			tailCostOutput(t, out, []int64{1}, "closed")
-			got, wantReads := reads.Load(), int64(3)
-			if global {
-				wantReads = int64(population + 4)
+			if got := reads.Load(); got != 3 {
+				t.Fatalf("resolver reads = %d for irrelevant=%d, want 3", got, population)
 			}
-			if got != wantReads {
-				t.Fatalf("resolver reads = %d for irrelevant=%d global=%t, want %d", got, population, global, wantReads)
-			}
-			t.Logf("actual_tail irrelevant=%d global=%t output_rows=1 cross_drive_status=closed also_resolves_column_reads=%d", population, global, got)
+			t.Logf("actual_tail irrelevant=%d output_rows=1 cross_drive_status=closed also_resolves_column_reads=3", population)
 		})
 	}
 }

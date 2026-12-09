@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -69,12 +68,8 @@ SELECT 'durable-agents-rebuild', 'reviewer', 'note', n, 'REVIEW history ' || n, 
 				if strings.Index(out, "REVIEW history ") != strings.Index(out, fmt.Sprintf("REVIEW history %d\n", population)) {
 					t.Fatalf("grep newest row missing: %q", out)
 				}
-				wantReads := int64(population)
-				if os.Getenv("CCI_GREP_EXPECT_PAGED") == "1" {
-					wantReads = int64(population * (1 + (population+499)/500))
-				}
-				if got := reads.Load(); got > wantReads {
-					t.Fatalf("actual CLI read also_resolves %d times, want at most %d", got, wantReads)
+				if got := reads.Load(); got > int64(population) {
+					t.Fatalf("actual CLI read also_resolves %d times, want at most %d", got, population)
 				}
 				if budget > 6144 && strings.Count(out, "REVIEW history ") != population {
 					t.Fatalf("wide budget printed %d records, want %d", strings.Count(out, "REVIEW history "), population)

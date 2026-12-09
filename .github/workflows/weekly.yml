@@ -1,0 +1,194 @@
+name: Weekly
+
+# The slow, scale and cost tests CI skips on every pull request (.github/weekly-tests.txt),
+# the env-gated diagnostics of the current head, and the macOS suite.
+on:
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: 0b83dbc7fc55f29e552ecafb6cd2a6206d1f57b2
+          path: .ci-old
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: astral-sh/setup-uv@v8.2.0
+      - name: Install tmux
+        run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
+      - name: Build the 0.41.1 old-writer store probe
+        run: |
+          cci_old_store_probe="$RUNNER_TEMP/cci-old-store-probe"
+          mkdir -p .ci-old/cmd/compat-probe
+          cp internal/store/testdata/compat-probe/main.go .ci-old/cmd/compat-probe/main.go
+          (cd .ci-old && go build -o "$cci_old_store_probe" ./cmd/compat-probe)
+          printf 'CCI_OLD_STORE_PROBE=%s\n' "$cci_old_store_probe" >> "$GITHUB_ENV"
+      - name: Test (race, every package, old-writer probe on)
+        run: go test -json -race -timeout 60m -skip "$(.github/scripts/weekly-tests norace)" ./...
+      - name: Work counts and tail costs
+        run: go test -count=1 -timeout 30m -run "$(.github/scripts/weekly-tests norace)" -v ./internal/cli ./internal/store ./internal/relay
+      - name: Index provisioning within the writer budget at scale
+        run: |
+          CCI_URGENT_INDEX_ROWS=250000 go test -count=1 -run '^TestUrgentRepeatIndexProvisioningWithinWriterBudget$' -v ./internal/store
+          CCI_GREP_REPLY_INDEX_ROWS=250000 go test -count=1 -run '^TestGrepReplyIndexProvisioningWithinWriterBudget$' -v ./internal/store
+          CCI_CLOSER_PROVISION_ROWS=250000 go test -count=1 -run '^TestSelectedClosureProvisioningWorkIsFlatInRows$' -v ./internal/store
+          CCI_MEMBERSHIP_PROVISION_ROWS=200000 go test -count=1 -run '^TestMaintainIndexesProvisionsMembershipsWithinWriterBudget$' -v ./internal/store
+          CCI_LANE_INDEX_ROWS=250000 go test -count=1 -run '^TestLaneScoreIndexProvisioningWithinWriterBudget$' -v ./internal/store
+          CCI_INCIDENT_NATIVE_BUDGET=1 go test -count=1 -run '^TestIncidentProvisioningSerializesPreopenedOldWriter$' -v ./internal/store
+      - name: Bounded audience kinds, tail page allocations and brief elision allocations
+        run: |
+          CCI_AUDIENCE_REQUIRE_BOUNDED_KIND=1 go test -count=1 -race -run '^TestAudience' -v ./internal/cli ./internal/store
+          CCI_TAIL_PAGE_ALLOCATION=1 go test -count=1 -run '^TestTailPageAssemblyAllocationScaling$' -v ./internal/inbox
+          go test -count=1 -run '^$' -bench '^BenchmarkBriefUnusedElisionAllocations$' -benchtime=1x -cpu=2 -v ./internal/render
+      - name: Recipient lane allocations
+        shell: bash
+        run: |
+          set -euo pipefail
+          recipient_log="$RUNNER_TEMP/recipient-lane-allocations.log"
+          CCI_RECIPIENT_ALLOCATION_DIAGNOSTIC=1 go test -count=1 -run '^TestRecipientLaneQueryUsesTargetedIndex$' -v ./internal/store | tee "$recipient_log"
+          test "$(grep -c 'RECIPIENT_LANE_FUNCTIONAL_CASE ' "$recipient_log")" -eq 6
+          test "$(grep -c 'actual_candidate_allocs=' "$recipient_log")" -eq 6
+          for population in 64 4096 65536; do
+            recipient_rows=$((population + 4))
+            for indexed in false true; do
+              test "$(grep -Ec "RECIPIENT_LANE_FUNCTIONAL_CASE rows=$population indexed=$indexed actual_lane_comparisons=[0-9]+ actual_materialized_rows=2 baseline_materialized_rows=$recipient_rows$" "$recipient_log")" -eq 1
+              test "$(grep -Ec "unrelated_sessions=$population fixed_lanes=2 indexed=$indexed actual_lane_comparisons=[0-9]+ actual_materialized_rows=2 baseline_materialized_rows=$recipient_rows actual_candidate_allocs=[0-9]+ actual_baseline_allocs=[0-9]+$" "$recipient_log")" -eq 1
+            done
+          done
+      - name: Changed-generation Watch query diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          CCI_WATCH_CHANGED_GENERATION_DIAGNOSTIC=1 go test -count=1 -run '^TestWatchChangedGeneration(RecipientWork|QueryPlan)$' -v ./internal/cli ./internal/store | tee "$RUNNER_TEMP/watch-changed-generation.log"
+          python3 - "$RUNNER_TEMP/watch-changed-generation.log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text()
+          expected = {(n, p) for n in (32, 10000) for p in ("same-drive", "foreign-drive")}
+          watch = re.compile(r"WATCH_CHANGED_GENERATION_WORK population=(32|10000) placement=(same-drive|foreign-drive) polls=3 query_starts=3 emitted=0 cursor=1 poll1_recipient_materializations=([0-9]+) poll2_recipient_materializations=([0-9]+) poll3_recipient_materializations=([0-9]+) recipient_materializations=([0-9]+) native_query_starts=3 native_emitted=0 native_cursor=1 identity_query_starts=3 identity_emitted=0 identity_cursor=1$")
+          plan = re.compile(r"WATCH_CHANGED_GENERATION_PLAN population=(32|10000) placement=(same-drive|foreign-drive) rows=0 cursor=1 plan_nodes=([0-9]+)$")
+          for marker, pattern in (("WATCH_CHANGED_GENERATION_WORK ", watch), ("WATCH_CHANGED_GENERATION_PLAN ", plan)):
+              lines = [line for line in text.splitlines() if marker in line]
+              assert len(lines) == 4, (marker, lines)
+              seen = []
+              for line in lines:
+                  match = pattern.search(line)
+                  assert match is not None, line
+                  seen.append((int(match[1]), match[2]))
+                  if pattern is watch:
+                      assert sum(int(match[i]) for i in (3, 4, 5)) == int(match[6]), line
+                  else:
+                      assert int(match[3]) > 0, line
+              assert len(set(seen)) == 4 and set(seen) == expected, (marker, seen)
+          assert not re.search(r"--- SKIP: TestWatchChangedGeneration(?:RecipientWork|QueryPlan)(?:/|\s)", text), text
+          print("WATCH_CHANGED_GENERATION_LOG_GRADE watch_cases=4 plan_cases=4 numeric_once_each=true")
+          PY
+          test "$(grep -c 'WATCH_CHANGED_GENERATION_UNENROLLED_SCOPE root_audience_objects=0 route=general unbounded_reference=true' "$RUNNER_TEMP/watch-changed-generation.log")" -eq 12
+          test "$(grep -c 'WATCH_CHANGED_GENERATION_UNENROLLED_PLAN root_audience_objects=0 route=general unbounded_reference=true' "$RUNNER_TEMP/watch-changed-generation.log")" -eq 4
+      - name: Board original error contract and same-kind SQL predicate work
+        env:
+          GOMAXPROCS: '2'
+        run: |
+          set -euo pipefail
+          CCI_BOARD_ERROR_CONTRACT=1 go test -count=1 -run '^TestBoardOriginalRuling(ErrorBytes|DriveOrder)$' -v ./internal/cli | tee "$RUNNER_TEMP/board-original-errors.log"
+          CCI_BOARD_SQL_WORK=1 go test -count=1 -run '^TestBoardSameKindSQLPredicateWork$' -v ./internal/store | tee "$RUNNER_TEMP/board-sql-work.log"
+          python3 - "$RUNNER_TEMP/board-original-errors.log" "$RUNNER_TEMP/board-sql-work.log" <<'PY'
+          import pathlib, re, sys
+          errors, work = [pathlib.Path(path).read_text() for path in sys.argv[1:]]
+          assert len(re.findall(r"^--- PASS: TestBoardOriginalRuling(?:ErrorBytes|DriveOrder) ", errors, re.M)) == 2
+          assert len(re.findall(r"BOARD_ORIGINAL_ERROR_PARITY two_drives=(?:true|false) ", errors)) == 2
+          assert not re.search(r"^--- (?:FAIL|SKIP):", errors + work, re.M)
+          assert len(re.findall(r"^--- PASS: TestBoardSameKindSQLPredicateWork ", work, re.M)) == 1
+          points = re.findall(r"BOARD_SAME_KIND_SQL_WORK population=(32|10000) record_predicate_evaluations=(\d+)", work)
+          assert len(points) == 2 and {int(n) for n, count in points} == {32, 10000}
+          values = {int(n): int(count) for n, count in points}
+          assert values[32] > 0 and values[32] == values[10000]
+          PY
+      - name: Board original rekey, old-writer and native watch contracts
+        env:
+          GOMAXPROCS: '2'
+        run: |
+          set -euo pipefail
+          CCI_BOARD_REKEY_CONTRACT=1 CCI_BOARD_WRITER_WATCH_CONTRACT=1 go test -count=1 -run '^TestBoard(OriginalRekeyNecessarySuperset|OldWriterMovesDeletesAndCurrentBodyRetention|BodyMovesDeletesNeverRetainStaleBytes|AtomicRenameRejectsMixedCutThenRebinds|MissingPathCreationIsFreshOrVisibleIncomplete|LostRegistrationNeverReturnsSuccess|NativeRegistrationFailureIsVisible|LinuxOverflowWireNeverReturnsSuccess|DarwinMissingParentRefusesBeforeFanout)$' -v ./internal/store | tee "$RUNNER_TEMP/board-writer-watch.log"
+          python3 - "$RUNNER_TEMP/board-writer-watch.log" <<'PY'
+          import pathlib, re, sys
+          raw = pathlib.Path(sys.argv[1]).read_text()
+          assert not re.search(r"^--- (?:FAIL|SKIP):", raw, re.M)
+          assert len(re.findall(r"^--- PASS: TestBoard", raw, re.M)) == 8
+          assert len(re.findall(r"BOARD_ORIGINAL_REKEY_PARITY case=", raw)) == 4
+          PY
+      - name: Board full-population native SQL work and cold backfill
+        env:
+          GOMAXPROCS: '2'
+        run: |
+          set -euo pipefail
+          CCI_BOARD_FULL_SQL_WORK=1 go test -count=1 -run '^TestBoard(FullPopulation|ColdBackfill)SQLPredicateWork$' -v ./internal/store | tee "$RUNNER_TEMP/board-full-sql-work.log"
+          python3 - "$RUNNER_TEMP/board-full-sql-work.log" <<'PY'
+          import pathlib, re, sys
+          raw = pathlib.Path(sys.argv[1]).read_text()
+          assert not re.search(r"^--- (?:FAIL|SKIP):", raw, re.M)
+          assert len(re.findall(r"^--- PASS: TestBoard(?:FullPopulation|ColdBackfill)SQLPredicateWork ", raw, re.M)) == 2
+          for label in ("BOARD_FULL_POPULATION_SQL_WORK", "BOARD_COLD_BACKFILL_SQL_WORK"):
+              values = re.findall(label + r" population=(32|10000|100000) record_predicate_evaluations=(\d+)", raw)
+              assert len(values) == 3 and {int(n) for n, count in values} == {32, 10000, 100000}
+              assert all(int(count) > 0 for n, count in values)
+          PY
+      - name: Prepare reviewed board operation-counter fixture
+        env:
+          GOMAXPROCS: '2'
+        run: |
+          worktree="$HOME/repos/claude/worktrees/cc-inbox/board-work"
+          mkdir -p "$HOME/repos/claude/worktrees/cc-inbox"
+          git worktree add --detach "${worktree:?}" HEAD
+          python3 .github/scripts/prepare-board-work-source.py "${worktree:?}" internal/cli/testdata/board_ci_callsite_instrumentation.json
+          cp internal/cli/board_real_fresh_cli_test.go.source "${worktree:?}/internal/cli/board_real_fresh_cli_test.go"
+          (cd "${worktree:?}" && go build -p 2 -o "$RUNNER_TEMP/cci-board-work" ./cmd/cci)
+      - name: Board32 real fresh CLI warm and changed work
+        env:
+          GOMAXPROCS: '2'
+          CCI_BOARD_REAL_CLI: '1'
+          CCI_BOARD_INSTRUMENTED_CLI: ${{ runner.temp }}/cci-board-work
+        run: |
+          set -euo pipefail
+          CCI_BOARD_PYTHON="$(uv run --no-project --python 3.14 python -c 'import sys;print(sys.executable)')"
+          export CCI_BOARD_PYTHON
+          worktree="$HOME/repos/claude/worktrees/cc-inbox/board-work"
+          for population in 32 10000 100000; do
+            for phase in warm changed; do
+              (cd "${worktree:?}" && CCI_BOARD_CLI_POPULATION="$population" CCI_BOARD_CLI_PHASE="$phase" go test -p 2 -count=1 -run '^TestBoardRealFreshCLIWarmChanged$' -v ./internal/cli) | tee "$RUNNER_TEMP/board-real-cli-$population-$phase.log"
+            done
+          done
+          python3 .github/scripts/grade-board-cli-work.py "$RUNNER_TEMP"
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install tmux
+        run: command -v tmux || brew install tmux
+      - name: Vet
+        run: go vet ./...
+      - name: Test (race)
+        run: go test -json -race -timeout 30m -skip "$(.github/scripts/weekly-tests all)" ./...

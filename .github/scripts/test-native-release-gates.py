@@ -4,8 +4,7 @@ from pathlib import Path
 import subprocess
 import unittest
 
-EXPECTED_CANCEL = "${{ inputs.commit == '' && github.event_name == 'pull_request' }}"
-EXPECTED_DYNAMIC_PROFILES = 1
+EXPECTED_CANCEL = "${{ inputs.commit == '' }}"
 
 
 def load_yaml(path):
@@ -92,18 +91,20 @@ class NativeReleaseGateTest(unittest.TestCase):
 
     def test_exact_commit_profile_and_cancellation(self):
         self.assertEqual(self.ci["permissions"], {"contents": "read"})
-        self.assertEqual(self.ci["concurrency"]["group"], "ci-${{ inputs.commit || github.ref }}")
+        self.assertEqual(self.ci["concurrency"]["group"], "${{ github.workflow }}-${{ inputs.commit || github.ref }}")
         self.assertEqual(self.ci["concurrency"]["cancel-in-progress"], EXPECTED_CANCEL)
-        profiles = []
+        self.assertNotIn("schedule", self.ci["true"])
         for job in self.ci["jobs"].values():
-            if "strategy" in job and "os" in job["strategy"]["matrix"]:
-                os = job["strategy"]["matrix"]["os"]
-                if isinstance(os, str):
-                    profiles.append(os)
-        self.assertEqual(len(profiles), EXPECTED_DYNAMIC_PROFILES)
-        for profile in profiles:
-            self.assertIn("github.event_name == 'schedule'", profile)
-            self.assertNotIn("github.event_name == 'workflow_dispatch'", profile)
+            self.assertEqual(job["runs-on"], "ubuntu-latest")
+            self.assertIn("timeout-minutes", job)
+
+    def test_weekly_runs_the_slow_tests_and_macos(self):
+        weekly = load_workflow("weekly.yml")
+        self.assertEqual(weekly["true"]["schedule"], [{"cron": "17 9 * * 1"}])
+        self.assertIn("workflow_dispatch", weekly["true"])
+        self.assertEqual({job["runs-on"] for job in weekly["jobs"].values()}, {"ubuntu-latest", "macos-latest"})
+        for job in weekly["jobs"].values():
+            self.assertIn("timeout-minutes", job)
 
 
 if __name__ == "__main__":

@@ -56,16 +56,9 @@ func boardOriginalErrorControl(t *testing.T, twoDrives bool) {
 	}
 	expected := post(store.Record{Drive: "a", Lane: "root", Kind: kinds.Withdraw, Text: "withdraw", Re: local.Seq})
 	corrupt = append(corrupt, expected.Seq)
-	budget := "4000000"
-	if value := os.Getenv("CCI_BOARD_CONTRACT_BASELINE_BUDGET"); value != "" {
-		if value != "0" {
-			t.Fatal("baseline budget must be literal0")
-		}
-		budget = value
-	}
 	argv := func(kinds ...string) []string {
 		args := make([]string, 0, 9+len(kinds))
-		args = append(args, "cci", "tail", "--drive", "a", "--since-seq", "0", "--json", "--budget", budget)
+		args = append(args, "cci", "tail", "--drive", "a", "--since-seq", "0", "--json", "--budget", "4000000")
 		for _, kind := range kinds {
 			args = append(args, "--kind="+kind)
 		}

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Prints a go test -run/-skip pattern for the tests .github/weekly-tests.txt lists:
+# `all` for every one, `norace` or `race` for one group.
+set -euo pipefail
+mode="${1:?usage: weekly-tests all|race|norace}"
+awk -v mode="$mode" '!/^(#|$)/ && (mode == "all" || $1 == mode) { printf "%s^%s$", sep, $2; sep = "|" }' "$(dirname "$0")/../weekly-tests.txt"
