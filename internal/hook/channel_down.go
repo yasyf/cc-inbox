@@ -30,9 +30,11 @@ const (
 )
 
 // NoticeChannel checks that the session's channel server is running, once per
-// tool call on the root thread of a lane. A server gone stale, or one that
-// never started where the launch named it, opens one blocker from the lane and
-// starts a typed reconnect through Orca; a server back up closes the blocker. A
+// tool call and at each turn's end on the root thread of a lane. A server gone
+// stale, or one that never started where the launch named it, opens one blocker
+// from the lane; given reconnect, which only the Stop hook passes because a
+// session sits idle once its turn ends, it also starts a typed reconnect through
+// Orca. A server back up closes the blocker. A
 // session whose launch flags can never mount the server is never down, even
 // when a hand-run channel server stamped its window. It returns the line telling
 // the session when the outage opens.
@@ -82,7 +84,7 @@ func NoticeChannel(ctx context.Context, st *store.Store, p Payload, wired func(p
 		outage.Blocker = r.Seq
 		note = "The cci channel server is down in this session, so channel delivery is gone; this hook still delivers records addressed to this lane, and the cci tools and cci in Bash still post and read. Blocker #" + strconv.FormatInt(r.Seq, 10) + " went to " + channelDownTo + ". Reconnect with `" + ReconnectCommand + "`, typed at the prompt; a session inside Orca gets it typed at its next idle prompt.\n"
 	}
-	if terminal := peer.Env["ORCA_TERMINAL_HANDLE"]; terminal != "" && now.Sub(outage.TypedAt) >= reconnectEvery {
+	if terminal := peer.Env["ORCA_TERMINAL_HANDLE"]; reconnect != nil && terminal != "" && now.Sub(outage.TypedAt) >= reconnectEvery {
 		reconnect(peer.Env[peers.OrcaBinDirEnv], terminal)
 		outage.TypedAt = now
 	}

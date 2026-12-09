@@ -123,12 +123,15 @@ func httpHook(event string) bool {
 func runHookEvent(ctx context.Context, st *store.Store, event string, p hook.Payload, w io.Writer) error {
 	switch event {
 	case "post-tool-use":
-		note, err := hook.NoticeChannel(ctx, st, p, wiredForChannel, startReconnect)
+		note, err := hook.NoticeChannel(ctx, st, p, wiredForChannel, nil)
 		if err != nil {
 			slog.Warn("cci daemon: the channel check failed", "session", p.SessionID, "err", err)
 		}
 		return hook.PostToolUseNoted(ctx, st, p, note, func() (store.Window, error) { return parentWindow(ctx, st, p) }, w)
 	case "stop":
+		if _, err := hook.NoticeChannel(ctx, st, p, wiredForChannel, startReconnect); err != nil {
+			slog.Warn("cci daemon: the channel check failed", "session", p.SessionID, "err", err)
+		}
 		return hook.Stop(ctx, st, p, w)
 	default:
 		return hook.SubagentStop(ctx, st, p, w)
