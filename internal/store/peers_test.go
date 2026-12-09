@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -93,6 +94,27 @@ func TestAnnounceKeepsExplicitAttributesAndSupersedes(t *testing.T) {
 	}
 	if fresh, err := st.Peer(ctx, store.PeerKey{Session: "new"}); err != nil || fresh.Superseded {
 		t.Fatalf("new session after a different pid announced = %+v, %v", fresh, err)
+	}
+}
+
+func TestAnnounceReplacesAndClearsTags(t *testing.T) {
+	st, _ := testutil.Store(t)
+	ctx := context.Background()
+	got, err := st.Announce(ctx, store.Peer{Session: "daemon-1", Role: "daemon", Tags: []string{"reads:a@demo", "reads:b@demo"}})
+	if err != nil || !slices.Equal(got.Tags, []string{"reads:a@demo", "reads:b@demo"}) {
+		t.Fatalf("initial Announce() = %+v, %v", got, err)
+	}
+	kept, err := st.Announce(ctx, store.Peer{Session: "daemon-1", Description: "running"})
+	if err != nil || !slices.Equal(kept.Tags, []string{"reads:a@demo", "reads:b@demo"}) {
+		t.Fatalf("nil-tags Announce() = %+v, %v; want tags kept", kept, err)
+	}
+	replaced, err := st.Announce(ctx, store.Peer{Session: "daemon-1", Tags: []string{"reads:c@demo"}})
+	if err != nil || !slices.Equal(replaced.Tags, []string{"reads:c@demo"}) {
+		t.Fatalf("replacement Announce() = %+v, %v", replaced, err)
+	}
+	cleared, err := st.Announce(ctx, store.Peer{Session: "daemon-1", Tags: []string{}})
+	if err != nil || len(cleared.Tags) != 0 {
+		t.Fatalf("empty-tags Announce() = %+v, %v; want tags cleared", cleared, err)
 	}
 }
 
