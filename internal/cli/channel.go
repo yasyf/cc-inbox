@@ -268,11 +268,11 @@ func thisWindow(ctx context.Context) (store.Window, error) {
 func windowOf(pid int) (store.Window, error) {
 	p, err := process.NewProcess(int32(pid)) //nolint:gosec // G115: OS pids fit in int32.
 	if err != nil {
-		return store.Window{}, fmt.Errorf("open claude pid %d: %w", pid, err)
+		return store.Window{}, fmt.Errorf("open pid %d: %w", pid, err)
 	}
 	started, err := p.CreateTime()
 	if err != nil {
-		return store.Window{}, fmt.Errorf("start time of claude pid %d: %w", pid, err)
+		return store.Window{}, fmt.Errorf("start time of pid %d: %w", pid, err)
 	}
 	return store.Window{PID: pid, Started: started}, nil
 }
