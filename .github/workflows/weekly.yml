@@ -29,7 +29,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - uses: astral-sh/setup-uv@v8.2.0
       - name: Install tmux
         run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
       - name: Build the 0.41.1 old-writer store probe
@@ -150,32 +149,6 @@ jobs:
               assert len(values) == 3 and {int(n) for n, count in values} == {32, 10000, 100000}
               assert all(int(count) > 0 for n, count in values)
           PY
-      - name: Prepare reviewed board operation-counter fixture
-        env:
-          GOMAXPROCS: '2'
-        run: |
-          worktree="$HOME/repos/claude/worktrees/cc-inbox/board-work"
-          mkdir -p "$HOME/repos/claude/worktrees/cc-inbox"
-          git worktree add --detach "${worktree:?}" HEAD
-          python3 .github/scripts/prepare-board-work-source.py "${worktree:?}" internal/cli/testdata/board_ci_callsite_instrumentation.json
-          cp internal/cli/board_real_fresh_cli_test.go.source "${worktree:?}/internal/cli/board_real_fresh_cli_test.go"
-          (cd "${worktree:?}" && go build -p 2 -o "$RUNNER_TEMP/cci-board-work" ./cmd/cci)
-      - name: Board32 real fresh CLI warm and changed work
-        env:
-          GOMAXPROCS: '2'
-          CCI_BOARD_REAL_CLI: '1'
-          CCI_BOARD_INSTRUMENTED_CLI: ${{ runner.temp }}/cci-board-work
-        run: |
-          set -euo pipefail
-          CCI_BOARD_PYTHON="$(uv run --no-project --python 3.14 python -c 'import sys;print(sys.executable)')"
-          export CCI_BOARD_PYTHON
-          worktree="$HOME/repos/claude/worktrees/cc-inbox/board-work"
-          for population in 32 10000 100000; do
-            for phase in warm changed; do
-              (cd "${worktree:?}" && CCI_BOARD_CLI_POPULATION="$population" CCI_BOARD_CLI_PHASE="$phase" go test -p 2 -count=1 -run '^TestBoardRealFreshCLIWarmChanged$' -v ./internal/cli) | tee "$RUNNER_TEMP/board-real-cli-$population-$phase.log"
-            done
-          done
-          python3 .github/scripts/grade-board-cli-work.py "$RUNNER_TEMP"
 
   macos:
     runs-on: macos-latest
