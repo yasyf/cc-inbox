@@ -50,7 +50,11 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cli, store, rest]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,8 +65,15 @@ jobs:
           cache: true
       - name: Install tmux
         run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
-      - name: Test (race)
-        run: go test -json -race -timeout 15m -skip "$(.github/scripts/weekly-tests all)" ./...
+      - name: Test (race, ${{ matrix.suite }})
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            rest) mapfile -t packages < <(go list ./... | grep -Ev '/internal/(cli|store)$') ;;
+            *) packages=("./internal/$SUITE") ;;
+          esac
+          go test -json -race -timeout 12m -skip "$(.github/scripts/weekly-tests all)" "${packages[@]}"
 
   checks:
     needs: gate
@@ -106,6 +117,7 @@ jobs:
   provisioning-candidate:
     name: Prepublication Darwin arm64 provisioning candidate
     needs: [test, checks]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.checks.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
