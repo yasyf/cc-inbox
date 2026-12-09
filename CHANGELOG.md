@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cci post` now warns on stderr when an explicit `--to` names a lane (bare or
   `<lane>@<drive>`) that no live session reads on its drive, naming the lane,
   its drive, and when it was last seen (or `never seen`), while still storing
-  the record. The MCP `post` and `close` tools keep their seqs line unchanged
+  the record; a lane whose newest post on that drive came from another node is
+  not reported. The MCP `post` and `close` tools keep their seqs line unchanged
   and append one `warning:` line per unread lane.
 - An `answer` or `note` whose `--re` names a record addressed to this
   session's `peer:` address posts as `root` to that record's writer, on the

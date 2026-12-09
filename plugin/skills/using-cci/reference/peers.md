@@ -142,7 +142,8 @@ live thread reads in exactly one other drive, is addressed
 in several other drives, the post fails and names them. Whenever no live session
 reads an addressed lane on its drive (bare or `<lane>@<drive>`), the post still
 stores the record and warns on stderr with the lane, its drive, and when it was
-last seen (or `never seen`). A session bound to a drive posts only on that drive, since a record
+last seen (or `never seen`); a lane whose newest post on that drive came from
+another node is not reported. A session bound to a drive posts only on that drive, since a record
 is written as a lane of its own drive: a post naming another `--drive` is
 refused, naming the same record with no `--drive` and `--to <lane>@<that
 drive>`. A post with `CCI_PARENT_SESSION` set, made for its parent session,
