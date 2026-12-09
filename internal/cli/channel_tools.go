@@ -314,10 +314,20 @@ func posted(out, errOut string, err error) (string, bool) {
 func unreadWarnings(errOut string) []string {
 	var out []string
 	for line := range strings.SplitSeq(errOut, "\n") {
-		if rest, ok := strings.CutPrefix(line, "cci: "); ok && strings.Contains(rest, unreadNoticeMarker) {
-			if warning := "warning: " + rest; !slices.Contains(out, warning) {
-				out = append(out, warning)
-			}
+		body, ok := strings.CutPrefix(line, unreadNoticePrefix)
+		if !ok {
+			continue
+		}
+		trimmed, ok := strings.CutSuffix(body, unreadNoticeTail)
+		if !ok {
+			continue
+		}
+		target, _, ok := strings.Cut(trimmed, unreadNoticeMarker)
+		if !ok || target == "" {
+			continue
+		}
+		if warning := "warning: " + strings.TrimPrefix(line, "cci: "); !slices.Contains(out, warning) {
+			out = append(out, warning)
 		}
 	}
 	return out

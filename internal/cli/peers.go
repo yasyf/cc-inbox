@@ -909,7 +909,11 @@ func noticeReach(w io.Writer, to string, r store.Reach) error {
 	return err
 }
 
-const unreadNoticeMarker = ": no live session reads "
+const (
+	unreadNoticePrefix = "cci: --to "
+	unreadNoticeMarker = ": no live session reads "
+	unreadNoticeTail   = "; the record is stored and waits until one subscribes"
+)
 
 type unreadTarget struct {
 	to    string
@@ -1016,7 +1020,7 @@ func noticeUnread(ctx context.Context, st *store.Store, drive string, to []strin
 		if !last.IsZero() {
 			when = "last seen " + render.Stamp(last, now)
 		}
-		if _, err := fmt.Fprintf(notices, "cci: --to %s%s%s on drive %s, %s; the record is stored and waits until one subscribes\n", target.to, unreadNoticeMarker, target.lane, target.drive, when); err != nil {
+		if _, err := fmt.Fprintf(notices, "%s%s%s%s on drive %s, %s%s\n", unreadNoticePrefix, target.to, unreadNoticeMarker, target.lane, target.drive, when, unreadNoticeTail); err != nil {
 			return err
 		}
 	}

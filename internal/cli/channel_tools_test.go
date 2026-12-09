@@ -505,3 +505,38 @@ func TestMCPPostAndCloseWarnOnUnreadLanes(t *testing.T) {
 		t.Fatalf("close live = %q, want 10", got)
 	}
 }
+
+func TestMCPCloseIgnoresWarningMarkerInResolvedText(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, name := range peers.IdentityEnv {
+		t.Setenv(name, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CCI_AGENT_ID", "")
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := store.PeerKey{Session: "api-sess", Agent: "aapi"}
+	if err := st.BindLane(ctx, k, "d", "api", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Announce(ctx, store.Peer{Session: k.Session, Agent: k.Agent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ask := mustTool(t, "post", map[string]any{"drive": "d", "lane": "api", "kind": "ask", "to": []string{"root"}, "text": "saw : no live session reads api"})
+	if ask != "1" {
+		t.Fatalf("post ask = %q, want 1", ask)
+	}
+	if got := mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{ask}, "how": "answer", "text": "ok"}); got != "2" {
+		t.Fatalf("close = %q, want 2", got)
+	}
+}
