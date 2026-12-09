@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `cci post` no longer says `no lane holds <lane>` when a live daemon reads
+  that lane through a `reads:<lane>@<drive>` tag.
 - A `--bg` session on a versioned Claude Code binary is its own window, so the HTTP tools and the daemon RPCs that resolve a client's window name the session and never its pty host. Claude Code 2.1.335 runs such a session as `~/.local/share/claude/versions/2.1.335` under a `ClaudeCode.app/.../claude --bg-pty-host` process, and cc-interact's `procs.IsClaude` matched only a `claude` base name, so `procs.FindAncestor(pid, procs.IsClaude)` skipped the session and stopped at the pty host, which has no session registry entry. cc-interact 0.46.1 matches the versioned binary and never a pty host.
 - A root session with no lane and no channel subscription hears the records
   addressed to `peer:<session>` from every drive on its next tool call,
