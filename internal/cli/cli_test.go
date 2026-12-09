@@ -93,7 +93,7 @@ func TestPostTailDigest(t *testing.T) {
 	}{
 		{[]string{"post", "--lane", "landing-desk", "--kind", "opened", "--pr", "30431", "--text", "release: read published versions"}, "#1\n"},
 		{[]string{"post", "--lane", "landing-desk", "--kind", "opened", "--pr", "30431", "--text", "release: read published versions"}, "#1 (duplicate)\n"},
-		{[]string{"post", "--lane", "root", "--kind", "hold", "--topic", "#30431", "--pr", "30431", "--to", "landing-desk", "--text", "hold until the walker reports"}, "#2\n"},
+		{[]string{"post", "--lane", "root", "--kind", "hold", "--topic", "#30431", "--pr", "30431", "--to", "landing-desk", "--text", "hold until the walker reports"}, "cci: --to landing-desk: no live session reads landing-desk on drive release-v3, never seen; the record is stored and waits until one subscribes\n#2\n"},
 	}
 	for _, tt := range tests {
 		out, err := run(t, tt.args...)
@@ -350,7 +350,7 @@ func TestGrepSinceTakesDaysAndWeeks(t *testing.T) {
 func TestPostTakesItsTextAsOneArgument(t *testing.T) {
 	t.Setenv("CCI_HOME", t.TempDir())
 	post := []string{"post", "--drive", "release-v3", "--lane", "root", "--kind", "go", "--to", "cci-fix-4"}
-	if out, err := run(t, append(post, "land the fix")...); err != nil || out != "cci: --to cci-fix-4: no lane has registered as cci-fix-4 or holds cci-fix; cci-fix-4 reads this once it registers\n#1\n" {
+	if out, err := run(t, append(post, "land the fix")...); err != nil || out != "cci: --to cci-fix-4: no lane has registered as cci-fix-4 or holds cci-fix; cci-fix-4 reads this once it registers\ncci: --to cci-fix-4: no live session reads cci-fix-4 on drive release-v3, never seen; the record is stored and waits until one subscribes\n#1\n" {
 		t.Fatalf("post with a text argument = %q, %v", out, err)
 	}
 	if out, err := run(t, "tail", "--drive", "release-v3", "--since", "0"); err != nil || !strings.Contains(out, "go root>cci-fix-4 land the fix") {
@@ -1142,7 +1142,7 @@ func TestABoundSessionReachesAnotherDrivesLaneByAddressNeverByDrive(t *testing.T
 			t.Fatalf("post --drive drive-b --to %s from drive-a = %q, %v; want the refusal naming %s", to, out, err, want)
 		}
 	}
-	if out, err := run(t, "post", "--lane", "meta", "--kind", "defect", "--to", "meta@drive-b", "--text", "please land the fix"); err != nil || out != "#1\n" {
+	if out, err := run(t, "post", "--lane", "meta", "--kind", "defect", "--to", "meta@drive-b", "--text", "please land the fix"); err != nil || out != "cci: --to meta@drive-b: no live session reads meta on drive drive-b, never seen; the record is stored and waits until one subscribes\n#1\n" {
 		t.Fatalf("post --to meta@drive-b from drive-a = %q, %v", out, err)
 	}
 	if out, err := run(t, "tail", "--since", "0", "--reader", "meta"); err != nil || out != "" {
@@ -1203,7 +1203,7 @@ func TestPostAddressesALaneInTheDriveItReads(t *testing.T) {
 		}
 	}
 	out, err := run(t, "post", "--lane", "root", "--kind", "go", "--to", "release-owner-4,desk,root,nobody", "--text", "GO promote")
-	if err != nil || out != "cci: --to release-owner-4: release-owner-4 reads drive drive-b, not drive-a; addressed release-owner-4@drive-b\ncci: --to nobody: no lane holds nobody; the first lane to register as nobody or nobody-<n> reads this\n#3\n" {
+	if err != nil || out != "cci: --to release-owner-4: release-owner-4 reads drive drive-b, not drive-a; addressed release-owner-4@drive-b\ncci: --to nobody: no lane holds nobody; the first lane to register as nobody or nobody-<n> reads this\ncci: --to nobody: no live session reads nobody on drive drive-a, never seen; the record is stored and waits until one subscribes\n#3\n" {
 		t.Fatalf("post to a lane reading another drive = %q, %v", out, err)
 	}
 	if _, err := run(t, "post", "--lane", "root", "--kind", "go", "--to", "walker", "--text", "x"); err == nil || !strings.Contains(err.Error(), "read drive-b, drive-c; address one as walker@<drive>") {
@@ -1250,8 +1250,8 @@ func TestPostKeepsABareLaneOnItsOwnDriveWhileOnlyAnotherDrivesThreadIsLive(t *te
 	}
 	out, err := run(t, "post", "--lane", "root", "--kind", "report", "--to", "communicator", "--text", "POST we are done")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if err != nil || strings.Contains(out, "drive-b") || !strings.HasPrefix(lines[len(lines)-1], "#") {
-		t.Fatalf("post --to communicator from drive-a, whose communicator has no live thread = %q, %v; want it kept on drive-a", out, err)
+	if err != nil || strings.Contains(out, "drive-b") || !strings.Contains(out, "cci: --to communicator: no live session reads communicator on drive drive-a, never seen;") || !strings.HasPrefix(lines[len(lines)-1], "#") {
+		t.Fatalf("post --to communicator from drive-a, whose communicator has no live thread = %q, %v; want it kept on drive-a with an unread warning", out, err)
 	}
 	shown, err := run(t, "show", "--json", strings.TrimPrefix(lines[len(lines)-1], "#"))
 	if err != nil {
@@ -2029,7 +2029,7 @@ func TestPostReachesALaneThatHasNotStartedYet(t *testing.T) {
 	}
 	for _, to := range []string{"gate-fault-6", "n-enum-45414-1", "fresh-desk"} {
 		out, err := run(t, "post", "--lane", "root", "--kind", "go", "--to", to, "--text", "GO start "+to)
-		if lines := strings.Split(strings.TrimSpace(out), "\n"); err != nil || !strings.HasPrefix(lines[len(lines)-1], "#") || !strings.HasPrefix(out, "cci: --to "+to+": no lane has registered as "+to) && !strings.HasPrefix(out, "cci: --to "+to+": no lane holds "+to) {
+		if lines := strings.Split(strings.TrimSpace(out), "\n"); err != nil || !strings.HasPrefix(lines[len(lines)-1], "#") || !strings.HasPrefix(out, "cci: --to "+to+": no lane has registered as "+to) && !strings.HasPrefix(out, "cci: --to "+to+": no lane holds "+to) || !strings.Contains(out, "cci: --to "+to+": no live session reads "+to+" on drive d, never seen;") {
 			t.Fatalf("post --to %s, a lane that has not started = %q, %v", to, out, err)
 		}
 	}

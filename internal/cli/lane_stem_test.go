@@ -29,8 +29,8 @@ func TestAPostToALaneNoLiveLaneReadsTellsThePoster(t *testing.T) {
 		}
 	}
 	out, err := run(t, "post", "--lane", "root", "--kind", "note", "--to", "sv", "--text", "pool word")
-	if err != nil || !strings.HasPrefix(out, "cci: --to sv: sv-3, sv-2 run under sv at once; this reaches sv-3\n") {
-		t.Fatalf("post to a stem two running lanes share = %q, %v; want the pool named", out, err)
+	if err != nil || !strings.HasPrefix(out, "cci: --to sv: sv-3, sv-2 run under sv at once; this reaches sv-3\ncci: --to sv: no live session reads sv on drive d, never seen; the record is stored and waits until one subscribes\n") {
+		t.Fatalf("post to a stem two running lanes share = %q, %v; want the pool named and unread warning", out, err)
 	}
 	if _, err := run(t, "post", "--lane", "root", "--kind", "stand-down", "--to", "sv-2", "--text", "sv-2 stands down"); err != nil {
 		t.Fatal(err)
@@ -43,15 +43,15 @@ func TestAPostToALaneNoLiveLaneReadsTellsThePoster(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = run(t, "post", "--lane", "root", "--kind", "note", "--to", "fresh", "--text", "anyone?")
-	if err != nil || !strings.HasPrefix(out, "cci: --to fresh: no lane holds fresh; the first lane to register as fresh or fresh-<n> reads this\n") {
+	if err != nil || !strings.HasPrefix(out, "cci: --to fresh: no lane holds fresh; the first lane to register as fresh or fresh-<n> reads this\ncci: --to fresh: no live session reads fresh on drive d, never seen; the record is stored and waits until one subscribes\n") {
 		t.Fatalf("post to a stem no lane ever held = %q, %v; want the poster told", out, err)
 	}
 	if _, err := run(t, "post", "--lane", "sv-4", "--kind", "state", "--text", "sv-4 up"); err != nil {
 		t.Fatal(err)
 	}
 	out, err = run(t, "post", "--lane", "root", "--kind", "note", "--to", "sv", "--text", "welcome")
-	if err != nil || strings.HasPrefix(out, "cci:") {
-		t.Fatalf("post to a stem one lane holds = %q, %v; want no notice", out, err)
+	if err != nil || !strings.HasPrefix(out, "cci: --to sv: no live session reads sv on drive d, never seen; the record is stored and waits until one subscribes\n#") {
+		t.Fatalf("post to a stem one registered but unbound lane holds = %q, %v; want unread warning", out, err)
 	}
 	out, err = run(t, "tail", "--drive", "d", "--since", "0", "--reader", "sv-4")
 	if err != nil || !strings.Contains(out, "note root>sv welcome") {
@@ -276,6 +276,9 @@ func handedToAnotherStem(t *testing.T) (*store.Store, map[string]store.PeerKey) 
 	bind := func(lane string) {
 		t.Helper()
 		if err := st.BindLane(ctx, threads[lane], "d", lane, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Announce(ctx, store.Peer{Session: threads[lane].Session}); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.SetCursor(ctx, store.LaneCursor(threads[lane]), "d", 0); err != nil {

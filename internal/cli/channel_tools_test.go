@@ -107,8 +107,8 @@ func TestThePostToolFillsEachListedRecordFromTheFieldsBesideTheList(t *testing.T
 			{"kind": "note", "text": "second", "to": []string{"root"}},
 		},
 	})
-	if got != "1 2" {
-		t.Fatalf("post records = %q, want the two listed records and no record of the call itself", got)
+	if got != "1 2\nwarning: --to communicator: no live session reads communicator on drive d, never seen; the record is stored and waits until one subscribes" {
+		t.Fatalf("post records = %q, want the two listed records with the unread warning and no record of the call itself", got)
 	}
 	stored := tailed(t)
 	if len(stored) != 2 {
@@ -166,8 +166,8 @@ func TestTheCloseToolClosesEverySeqAddressedToTheirWriters(t *testing.T) {
 	t.Setenv("CCI_HOME", t.TempDir())
 	mustTool(t, "post", map[string]any{"drive": "d", "lane": "api", "kind": "ask", "text": "which branch?", "to": []string{"root"}})
 	mustTool(t, "post", map[string]any{"drive": "d", "lane": "web", "kind": "ask", "text": "which env?", "to": []string{"root"}})
-	if got := mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{1, 2}, "how": "answer", "text": "main, staging"}); got != "3" {
-		t.Fatalf("close = %q, want one record", got)
+	if got := mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{1, 2}, "how": "answer", "text": "main, staging"}); got != "3\nwarning: --to api: no live session reads api on drive d, never seen; the record is stored and waits until one subscribes\nwarning: --to web: no live session reads web on drive d, never seen; the record is stored and waits until one subscribes" {
+		t.Fatalf("close = %q, want one record and unread warnings for api and web", got)
 	}
 	out := mustTool(t, "find", map[string]any{"drive": "d", "pattern": "main, staging"})
 	if !strings.Contains(out, "3 answer root>api,web x1 x2 main, staging") {
@@ -179,8 +179,8 @@ func TestTheCloseToolWithdrawsItsOwnReportAndResolvesAnAsk(t *testing.T) {
 	t.Setenv("CCI_HOME", t.TempDir())
 	mustTool(t, "post", map[string]any{"drive": "d", "lane": "root", "kind": "report", "text": "POST o946 is done", "to": []string{"communicator"}})
 	mustTool(t, "post", map[string]any{"drive": "d", "lane": "api", "kind": "ask", "text": "which branch?", "to": []string{"root"}})
-	if got := mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{1, 2}, "how": "withdraw", "text": "o946 is not done"}); got != "3" {
-		t.Fatalf("close = %q, want one record", got)
+	if got := mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{1, 2}, "how": "withdraw", "text": "o946 is not done"}); got != "3\nwarning: --to api: no live session reads api on drive d, never seen; the record is stored and waits until one subscribes" {
+		t.Fatalf("close = %q, want one record and unread warning for api", got)
 	}
 	out, err := run(t, "show", "--json", "3")
 	if err != nil {
@@ -208,7 +208,11 @@ func TestTheCloseToolAnswersAWriterOnAnotherDriveOnItsDrive(t *testing.T) {
 		{"another lane name", 2, "api", "branch main"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			seq := mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{tt.seq}, "how": "answer", "text": tt.text})
+			res := mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{tt.seq}, "how": "answer", "text": tt.text})
+			seq, warn, _ := strings.Cut(res, "\n")
+			if tt.writer == "root" && warn != "" || tt.writer != "root" && warn != "warning: --to "+tt.writer+"@other: no live session reads "+tt.writer+" on drive other, never seen; the record is stored and waits until one subscribes" {
+				t.Fatalf("close %s = %q; unexpected warning", tt.name, res)
+			}
 			out, err := run(t, "show", "--json", seq)
 			if err != nil {
 				t.Fatal(err)
@@ -350,7 +354,7 @@ func TestPostAndCloseDefaultTheLaneToTheWindowsBinding(t *testing.T) {
 	t.Setenv("CCI_HOME", home)
 	t.Setenv("CCI_AGENT_ID", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	ask := mustTool(t, "post", map[string]any{"drive": "d", "lane": "api", "kind": "ask", "text": "which branch?", "to": []string{"desk"}})
+	ask, _, _ := strings.Cut(mustTool(t, "post", map[string]any{"drive": "d", "lane": "api", "kind": "ask", "text": "which branch?", "to": []string{"desk"}}), "\n")
 	st, err := store.Open(context.Background(), home)
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +367,7 @@ func TestPostAndCloseDefaultTheLaneToTheWindowsBinding(t *testing.T) {
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "desk-session")
 	note := mustTool(t, "post", map[string]any{"kind": "note", "text": "from the window"})
-	answer := mustTool(t, "close", map[string]any{"seqs": []any{ask}, "how": "answer", "text": "main"})
+	answer, _, _ := strings.Cut(mustTool(t, "close", map[string]any{"seqs": []any{ask}, "how": "answer", "text": "main"}), "\n")
 	out := mustTool(t, "find", map[string]any{"drive": "d"})
 	if !strings.Contains(out, note+" note desk from the window") || !strings.Contains(out, answer+" answer desk>api x"+ask+" main") {
 		t.Errorf("find = %q, want the note and the close both posted as desk", out)
@@ -430,5 +434,74 @@ func TestTheToolsServerServesEveryToolAndNeverClaimsAWindowsChannel(t *testing.T
 	}
 	if _, err := os.Stat(filepath.Join(home, "channels")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("cci mcp touched the channel claims under %s: %v", home, err)
+	}
+}
+
+func TestMCPPostAndCloseWarnOnUnreadLanes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, name := range peers.IdentityEnv {
+		t.Setenv(name, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CCI_AGENT_ID", "")
+
+	got := mustTool(t, "post", map[string]any{"drive": "d", "lane": "operator", "kind": "go", "to": []string{"fix-landing"}, "text": "land #42"})
+	want := "1\nwarning: --to fix-landing: no live session reads fix-landing on drive d, never seen; the record is stored and waits until one subscribes"
+	if got != want {
+		t.Fatalf("post single unread = %q, want %q", got, want)
+	}
+
+	got = mustTool(t, "post", map[string]any{
+		"drive": "d", "lane": "operator", "kind": "note", "to": []string{"fix-landing"},
+		"records": []map[string]any{{"text": "one"}, {"text": "two"}},
+	})
+	want = "2 3\nwarning: --to fix-landing: no live session reads fix-landing on drive d, never seen; the record is stored and waits until one subscribes"
+	if got != want {
+		t.Fatalf("post records unread = %q, want %q", got, want)
+	}
+
+	ask := mustTool(t, "post", map[string]any{"drive": "d", "lane": "api", "kind": "ask", "to": []string{"root"}, "text": "ready?"})
+	if ask != "4" {
+		t.Fatalf("post ask to root = %q, want 4", ask)
+	}
+	got = mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{ask}, "how": "answer", "text": "yes"})
+	want = "5\nwarning: --to api: no live session reads api on drive d, never seen; the record is stored and waits until one subscribes"
+	if got != want {
+		t.Fatalf("close unread = %q, want %q", got, want)
+	}
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := store.PeerKey{Session: "live-sess", Agent: "alive"}
+	if err := st.BindLane(ctx, k, "d", "live-lane", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Announce(ctx, store.Peer{Session: k.Session, Agent: k.Agent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got = mustTool(t, "post", map[string]any{"drive": "d", "lane": "operator", "kind": "go", "to": []string{"live-lane"}, "text": "go"}); got != "6" {
+		t.Fatalf("post single live = %q, want 6", got)
+	}
+	if got = mustTool(t, "post", map[string]any{
+		"drive": "d", "lane": "operator", "kind": "note", "to": []string{"live-lane"},
+		"records": []map[string]any{{"text": "first"}, {"text": "second"}},
+	}); got != "7 8" {
+		t.Fatalf("post records live = %q, want 7 8", got)
+	}
+	liveAsk := mustTool(t, "post", map[string]any{"drive": "d", "lane": "live-lane", "kind": "ask", "to": []string{"root"}, "text": "ship?"})
+	if liveAsk != "9" {
+		t.Fatalf("post live ask = %q, want 9", liveAsk)
+	}
+	if got = mustTool(t, "close", map[string]any{"drive": "d", "lane": "root", "seqs": []any{liveAsk}, "how": "answer", "text": "yes"}); got != "10" {
+		t.Fatalf("close live = %q, want 10", got)
 	}
 }
