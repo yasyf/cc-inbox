@@ -40,7 +40,9 @@ lane's owner, hears of it only when the lane's next attempt is refused too,
 in one blocker naming both, or when the lane ends its turn with no stored post. A new lane's first post needs
 a `spawn` record naming it, or `CLAUDE_LONG_RUNNING_LANE` set to its name.
 A lane that has not started yet is addressed like any other and reads the
-record once it binds. `cci post` refuses only a never-seen bare `--to` lane
+record once it binds, with a warning on stderr while no live session reads it
+(a lane whose newest post on that drive came from another node is not
+reported). `cci post` refuses only a never-seen bare `--to` lane
 that looks like a slip for a live one, one or two edits from it or an older
 number of it, and names that lane; `--force` addresses it as typed. When a
 lane is replaced, record it once with
@@ -69,9 +71,12 @@ Once it stands down, that mail reaches the successor it named, else the stem's
 newest live lane, and `cci post` prints a line naming the stem. The lane holding
 a stem reads, in its tail, hook mail and open asks, what was addressed to the
 stem and to its stood-down predecessors, so it never watches two names. When no
-live lane reads a `--to` name, or several running lanes share its stem,
-`cci post` says so on stderr and still stores the record; the first lane to
-register under the stem reads it.
+live session reads a `--to` name (bare or `<lane>@<drive>`), `cci post` warns
+on stderr with the lane, its drive, and when it was last seen (or `never seen`)
+and still stores the record until one subscribes (a lane whose newest post on
+that drive came from another node is not reported); when no lane has registered
+under a stem or several running lanes share it, `cci post` notes that on stderr
+too.
 
 ## A lane's binding and mail
 

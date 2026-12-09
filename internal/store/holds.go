@@ -375,6 +375,10 @@ func (s *Store) aliasChanges(ctx context.Context) ([2]int64, bool, error) {
 	return changes, true, nil
 }
 
+func (s *Store) ReaderAliases(ctx context.Context, drive, reader string) ([]string, error) {
+	return s.readerAliases(ctx, Filter{Drive: drive, LaneAliases: true}, reader)
+}
+
 func (s *Store) readerAliases(ctx context.Context, f Filter, reader string) ([]string, error) {
 	names, err := s.Aliases(ctx, f.Drive, reader)
 	if err != nil || !f.LaneAliases || Stem(reader) != reader || RootName(reader) {

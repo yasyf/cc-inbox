@@ -307,7 +307,40 @@ func posted(out, errOut string, err error) (string, bool) {
 	for i, seq := range seqs {
 		seqs[i] = strings.TrimPrefix(seq, "#")
 	}
-	return strings.Join(seqs, " "), false
+	lines := append([]string{strings.Join(seqs, " ")}, unreadWarnings(errOut)...)
+	return strings.Join(lines, "\n"), false
+}
+
+func unreadWarnings(errOut string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(errOut, "\n") {
+		body, ok := strings.CutPrefix(line, unreadNoticePrefix)
+		if !ok {
+			continue
+		}
+		trimmed, ok := strings.CutSuffix(body, unreadNoticeTail)
+		if !ok {
+			continue
+		}
+		target, after, ok := strings.Cut(trimmed, unreadNoticeMarker)
+		if !ok || target == "" {
+			continue
+		}
+		key, _, ok := strings.Cut(after, ", ")
+		if !ok {
+			continue
+		}
+		if lane, drive, ok := strings.Cut(key, " on drive "); !ok || lane == "" || drive == "" {
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, "warning: "+strings.TrimPrefix(line, "cci: "))
+	}
+	return out
 }
 
 func unadvertised(r toolRecord, fields map[string]any) error {
@@ -545,11 +578,7 @@ func closeTool() mcp.Tool {
 			if in.Text != "" {
 				args = append(args, "--text="+in.Text)
 			}
-			out, errOut, err := runCCI(ctx, "", args...)
-			if err != nil {
-				return failed(out, errOut, err)
-			}
-			return strings.TrimPrefix(strings.TrimSpace(out), "#"), false
+			return posted(runCCI(ctx, "", args...))
 		},
 	}
 }

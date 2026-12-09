@@ -259,8 +259,12 @@ func (s *Store) scanPeer(row scanner) (Peer, error) {
 		p.Env = nil
 	}
 	p.Origin = s.local(p.Origin)
-	p.AnnouncedAt = time.UnixMilli(announcedAt).UTC()
-	p.SeenAt = time.UnixMilli(seenAt).UTC()
+	if announcedAt != 0 {
+		p.AnnouncedAt = time.UnixMilli(announcedAt).UTC()
+	}
+	if seenAt != 0 {
+		p.SeenAt = time.UnixMilli(seenAt).UTC()
+	}
 	if p.Role == "" {
 		p.Role = inferredRole(p)
 	}

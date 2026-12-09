@@ -38,8 +38,8 @@ func TestAResolvePrintsWhatItClosedAndRefusesARecordThatOpensNothing(t *testing.
 		}
 	}
 	out, err := run(t, "post", "--drive", "d", "--lane", "root", "--kind", "answer", "--resolves", "1", "--to", "lane-a", "--text", "A")
-	if err != nil || out != "#8\ncci: resolved #1 ask lane-a: "+string([]rune(long)[:79])+"…\n" {
-		t.Fatalf("resolve the ask = %q, %v; want its name, kind, lane and first 80 characters", out, err)
+	if err != nil || out != "cci: --to lane-a: no live session reads lane-a on drive d, never seen; the record is stored and waits until one subscribes\n#8\ncci: resolved #1 ask lane-a: "+string([]rune(long)[:79])+"…\n" {
+		t.Fatalf("resolve the ask = %q, %v; want its unread warning, name, kind, lane and first 80 characters", out, err)
 	}
 	for seq, kind := range map[string]string{"2": "decide", "3": "defect", "4": "blocker", "5": "incident"} {
 		closer := "answer"

@@ -84,8 +84,8 @@ func TestPostRecipientUsesHarnessSessionIdentity(t *testing.T) {
 			}
 			out, err := run(t, "post", "--drive", "sender-drive", "--lane", "sender", "--kind", "note", "--to", "receiver", "--text", "identity fixture")
 			if tt.deadWindow || tt.duplicate {
-				if strings.Contains(out, "other-drive") || err != nil && !strings.HasPrefix(err.Error(), "--to receiver: ") {
-					t.Fatalf("post with %s = %q, %v; want the dead receiver left unrouted", tt.name, out, err)
+				if strings.Contains(out, "other-drive") || err != nil && !strings.HasPrefix(err.Error(), "--to receiver: ") || err == nil && !strings.Contains(out, "cci: --to receiver: no live session reads receiver on drive sender-drive, never seen;") {
+					t.Fatalf("post with %s = %q, %v; want the dead receiver left unrouted with an unread warning", tt.name, out, err)
 				}
 				return
 			}
