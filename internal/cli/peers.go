@@ -1005,6 +1005,13 @@ func noticeUnread(ctx context.Context, st *store.Store, drive string, to []strin
 		if live {
 			continue
 		}
+		newest, found, err := st.NewestOfLane(ctx, target.drive, target.lane)
+		if err != nil {
+			return err
+		}
+		if found && newest.Origin != "" {
+			continue
+		}
 		when := "never seen"
 		if !last.IsZero() {
 			when = "last seen " + render.Stamp(last, now)

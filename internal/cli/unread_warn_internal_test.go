@@ -3,9 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -61,22 +59,6 @@ func bindAndAnnounce(t *testing.T, st *store.Store, k store.PeerKey, drive, lane
 	}
 }
 
-func insertRemoteSession(t *testing.T, st *store.Store, session, origin, drive, lane string, seenAt time.Time) {
-	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(st.HomeDir(), "inbox.db")+"?_pragma=busy_timeout(10000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(
-		context.Background(),
-		"INSERT INTO sessions (session, agent, origin, drive, root, lane, pid, seen_at) VALUES (?, '', ?, ?, 0, ?, 999999999, ?)",
-		session, origin, drive, lane, seenAt.UnixMilli(),
-	); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestUnreadLaneWarning(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -107,24 +89,31 @@ func TestUnreadLaneWarning(t *testing.T) {
 			},
 		},
 		{
-			name:  "live remote node session",
+			name:  "remote node newest record stays silent",
 			args:  []string{"--drive", "ccu", "--lane", "root", "--kind", "note", "--to", "remote-lane", "hi remote"},
 			exact: true,
 			setup: func(t *testing.T, st *store.Store, clock *testutil.Clock) (string, string, int64, []string) {
-				insertRemoteSession(t, st, "remote-sess-1", "remote-node-1", "ccu", "remote-lane", clock.Now())
-				return "#1\n", "", 1, []string{"remote-lane"}
+				if _, err := st.Apply(context.Background(), []store.Row{{Origin: "bbbbbbbbbbbbbbbb", OriginSeq: 1, Drive: "ccu", Lane: "remote-lane", Kind: kinds.State, At: clock.Now(), Text: "remote up", Source: "post"}}, nil); err != nil {
+					t.Fatal(err)
+				}
+				return "#2\n", "", 2, []string{"remote-lane"}
 			},
 		},
 		{
-			name:  "stale remote node session warns with last seen",
+			name:  "newer local record with gone session warns with last seen",
 			args:  []string{"--drive", "ccu", "--lane", "root", "--kind", "note", "--to", "remote-lane", "still there?"},
 			exact: true,
 			setup: func(t *testing.T, st *store.Store, clock *testutil.Clock) (string, string, int64, []string) {
+				if _, err := st.Apply(context.Background(), []store.Row{{Origin: "bbbbbbbbbbbbbbbb", OriginSeq: 1, Drive: "ccu", Lane: "remote-lane", Kind: kinds.State, At: clock.Now(), Text: "remote up", Source: "post"}}, nil); err != nil {
+					t.Fatal(err)
+				}
+				clock.Advance(time.Minute)
+				testutil.Post(t, st, store.Record{Drive: "ccu", Lane: "remote-lane", Kind: kinds.State, Text: "local up"})
+				bindAndAnnounce(t, st, store.PeerKey{Session: "remote-local-sess", Agent: "arl"}, "ccu", "remote-lane")
 				seen := clock.Now()
-				insertRemoteSession(t, st, "remote-sess-2", "remote-node-1", "ccu", "remote-lane", seen)
 				clock.Advance(peers.StaleAfter + time.Minute)
 				warn := "cci: --to remote-lane: no live session reads remote-lane on drive ccu, last seen " + render.Stamp(seen, clock.Now()) + "; the record is stored and waits until one subscribes\n"
-				return "#1\n", warn, 1, []string{"remote-lane"}
+				return "#3\n", warn, 3, []string{"remote-lane"}
 			},
 		},
 		{
