@@ -54,6 +54,7 @@ const (
 	MaintenanceDrive    = "cci"
 	maintainRetry       = time.Minute
 	promptDrainInterval = 5 * time.Second
+	bounceInterval      = 30 * time.Second
 	collectInterval     = 24 * time.Hour
 	collectSettle       = time.Hour
 	trigramPause        = 200 * time.Millisecond
@@ -189,6 +190,9 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 		p.drainPrompts(syncCtx)
 	})
 	loops.Go(func() {
+		p.bounceAsks(syncCtx)
+	})
+	loops.Go(func() {
 		loop := relay.NewLoop(r.home, st, id)
 		loop.OnControl(pairing.Handler(r.home, st, id))
 		loop.OnApply(steerer.Kick)
@@ -234,6 +238,22 @@ func (p *Product) drainPrompts(ctx context.Context) {
 	for {
 		if err := hook.DrainPrompts(ctx, p.st); err != nil && ctx.Err() == nil {
 			slog.Warn("cci daemon could not record a kept prompt yet", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (p *Product) bounceAsks(ctx context.Context) {
+	tick := time.NewTicker(bounceInterval)
+	defer tick.Stop()
+	var b hook.Bouncer
+	for {
+		if err := b.Sweep(ctx, p.st); err != nil && ctx.Err() == nil {
+			slog.Warn("cci daemon could not bounce asks to lanes that lost their readers", "err", err)
 		}
 		select {
 		case <-ctx.Done():
