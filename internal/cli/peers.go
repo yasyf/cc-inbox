@@ -771,6 +771,9 @@ func resolveRecipients(ctx context.Context, st *store.Store, drive string, to []
 			return nil, err
 		}
 	}
+	if err := noticeUnread(ctx, st, drive, out, kind, notices); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -904,6 +907,113 @@ func noticeReach(w io.Writer, to string, r store.Reach) error {
 	}
 	_, err := fmt.Fprintf(w, "cci: --to %s: %s\n", to, line)
 	return err
+}
+
+const unreadNoticeMarker = ": no live session reads "
+
+type unreadTarget struct {
+	to    string
+	lane  string
+	drive string
+}
+
+func noticeUnread(ctx context.Context, st *store.Store, drive string, to []string, kind kinds.Kind, notices io.Writer) error {
+	if kind == kinds.StandDown || !st.OwnerNode() {
+		return nil
+	}
+	targets := make([]unreadTarget, 0, len(to))
+	seen := make(map[[2]string]bool, len(to))
+	singleDrive := ""
+	allSameDrive := true
+	for _, t := range to {
+		if strings.HasPrefix(t, "peer:") {
+			continue
+		}
+		lane, targetDrive, cross := strings.Cut(t, "@")
+		if cross && (lane == "" || targetDrive == "" || strings.Contains(targetDrive, "@")) {
+			continue
+		}
+		if !cross {
+			targetDrive = drive
+		}
+		if store.RootName(lane) || lane == "owner" || lane == "all" || steer.IsFullCloudAgentID(lane) {
+			continue
+		}
+		key := [2]string{targetDrive, lane}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		targets = append(targets, unreadTarget{to: t, lane: lane, drive: targetDrive})
+		if singleDrive == "" {
+			singleDrive = targetDrive
+		} else if singleDrive != targetDrive {
+			allSameDrive = false
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	filter := peers.Filter{All: true}
+	if allSameDrive {
+		filter.Drive = singleDrive
+	}
+	views, err := peers.Resolve(ctx, st, filter)
+	if err != nil {
+		return err
+	}
+	aliases := map[[2]string][]string{}
+	answers := func(v peers.View, target string) (bool, error) {
+		if store.AnswersTo(v.Lane, target) {
+			return true, nil
+		}
+		key := [2]string{v.Drive, v.Lane}
+		list, ok := aliases[key]
+		if !ok {
+			var err error
+			list, err = st.ReaderAliases(ctx, v.Drive, v.Lane)
+			if err != nil {
+				return false, err
+			}
+			aliases[key] = list
+		}
+		return slices.Contains(list, target), nil
+	}
+	now := st.Now()
+	for _, target := range targets {
+		var live bool
+		var last time.Time
+		for _, v := range views {
+			if v.Drive != target.drive || v.Lane == "" {
+				continue
+			}
+			ok, err := answers(v, target.lane)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if v.Live {
+				live = true
+				break
+			}
+			if at := v.LastSeen(); at.After(last) {
+				last = at
+			}
+		}
+		if live {
+			continue
+		}
+		when := "never seen"
+		if !last.IsZero() {
+			when = "last seen " + render.Stamp(last, now)
+		}
+		if _, err := fmt.Fprintf(notices, "cci: --to %s%s%s on drive %s, %s; the record is stored and waits until one subscribes\n", target.to, unreadNoticeMarker, target.lane, target.drive, when); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func mistypedLane(ctx context.Context, st *store.Store, drive, lane string) error {
