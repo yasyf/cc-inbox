@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +27,20 @@ func cleanPeerEnv(t *testing.T) {
 	for _, name := range peers.IdentityEnv {
 		t.Setenv(name, "")
 	}
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CCI_AGENT_ID", "")
+	for _, name := range []string{cciSessionEnv, grokSessionEnv, sessionEnv, codexSessionEnv, cursorConversationEnv, cursorAgentSocketEnv, sessionLeaseEnv, agentEnv, driveEnv} {
+		t.Setenv(name, "")
+	}
+}
+
+func runSplit(t *testing.T, args ...string) (string, string, error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	root := NewRootCmd()
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String(), errOut.String(), err
 }
 
 func postWithStore(t *testing.T, st *store.Store, args ...string) (string, string, error) {
@@ -173,6 +188,103 @@ func TestUnreadLaneWarning(t *testing.T) {
 				return "#2\n", "", 2, []string{"script-lane"}
 			},
 		},
+		{
+			name:  "live reads tag silences warning without heartbeat",
+			args:  []string{"--drive", "demo", "--lane", "root", "--kind", "note", "--to", "worker", "hello"},
+			exact: true,
+			setup: func(t *testing.T, st *store.Store, clock *testutil.Clock) (string, string, int64, []string) {
+				win, err := windowOf(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
+					t.Fatal(err)
+				}
+				clock.Advance(24 * time.Hour)
+				return "#1\n", "", 1, []string{"worker"}
+			},
+		},
+		{
+			name:  "live reads tag silences cross-drive target",
+			args:  []string{"--drive", "other", "--lane", "root", "--kind", "note", "--to", "worker@demo", "hello"},
+			exact: true,
+			setup: func(t *testing.T, st *store.Store, _ *testutil.Clock) (string, string, int64, []string) {
+				win, err := windowOf(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
+					t.Fatal(err)
+				}
+				return "#1\n", "", 1, []string{"worker@demo"}
+			},
+		},
+		{
+			name:  "live reads tag does not silence sibling lane",
+			args:  []string{"--drive", "demo", "--lane", "root", "--kind", "note", "--to", "sibling", "hello"},
+			exact: true,
+			setup: func(t *testing.T, st *store.Store, _ *testutil.Clock) (string, string, int64, []string) {
+				win, err := windowOf(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
+					t.Fatal(err)
+				}
+				warn := "cci: --to sibling: no live session reads sibling on drive demo, never seen; the record is stored and waits until one subscribes\n"
+				return "#1\n", warn, 1, []string{"sibling"}
+			},
+		},
+		{
+			name:  "live reads tag matches exact lane not stem",
+			args:  []string{"--drive", "demo", "--lane", "root", "--kind", "note", "--to", "worker", "hello"},
+			exact: true,
+			setup: func(t *testing.T, st *store.Store, _ *testutil.Clock) (string, string, int64, []string) {
+				win, err := windowOf(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker-1@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
+					t.Fatal(err)
+				}
+				warn := "cci: --to worker: no live session reads worker on drive demo, never seen; the record is stored and waits until one subscribes\n"
+				return "#1\n", warn, 1, []string{"worker"}
+			},
+		},
+		{
+			name:  "live reads tag does not silence another drive",
+			args:  []string{"--drive", "other", "--lane", "root", "--kind", "note", "--to", "worker", "hello"},
+			exact: true,
+			setup: func(t *testing.T, st *store.Store, _ *testutil.Clock) (string, string, int64, []string) {
+				win, err := windowOf(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker@demo"}, PID: win.PID, PIDStarted: win.Started}); err != nil {
+					t.Fatal(err)
+				}
+				warn := "cci: --to worker: no live session reads worker on drive other, never seen; the record is stored and waits until one subscribes\n"
+				return "#1\n", warn, 1, []string{"worker"}
+			},
+		},
+		{
+			name:  "dead pid on reads tag warns with last seen",
+			args:  []string{"--drive", "demo", "--lane", "root", "--kind", "note", "--to", "worker", "hello"},
+			exact: true,
+			setup: func(t *testing.T, st *store.Store, clock *testutil.Clock) (string, string, int64, []string) {
+				win, err := windowOf(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Announce(context.Background(), store.Peer{Session: "daemon-1", Role: peers.RoleDaemon, Tags: []string{"reads:worker@demo"}, PID: win.PID, PIDStarted: win.Started - 1}); err != nil {
+					t.Fatal(err)
+				}
+				seen := clock.Now()
+				clock.Advance(time.Minute)
+				warn := "cci: --to worker: no live session reads worker on drive demo, last seen " + render.Stamp(seen, clock.Now()) + "; the record is stored and waits until one subscribes\n"
+				return "#1\n", warn, 1, []string{"worker"}
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -236,5 +348,82 @@ func TestReplicaNodePrintsNoUnreadWarning(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDaemonAnnouncePIDAndReannounce(t *testing.T) {
+	cleanPeerEnv(t)
+	home := t.TempDir()
+	t.Setenv(homeEnv, home)
+	child := exec.CommandContext(t.Context(), "sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	})
+	pid := strconv.Itoa(child.Process.Pid)
+
+	t.Setenv(cciSessionEnv, "daemon-reads-1")
+	for _, bad := range []string{"0", "-1"} {
+		if _, _, err := runSplit(t, "announce", "--role", "daemon", "--pid", bad); err == nil {
+			t.Fatalf("announce --pid %s succeeded; want error", bad)
+		}
+	}
+	if _, _, err := runSplit(t, "announce", "--role", "daemon", "--pid", pid, "--tag", "reads:worker@demo", "--tag", "reads:helper@demo"); err != nil {
+		t.Fatalf("announce daemon: %v", err)
+	}
+	st, err := store.Open(t.Context(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.Peer(t.Context(), store.PeerKey{Session: "daemon-reads-1"})
+	if closeErr := st.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil || row.Role != peers.RoleDaemon || row.PID != child.Process.Pid || row.PIDStarted == 0 || row.Drive != "" ||
+		!slices.Equal(row.Tags, []string{"reads:worker@demo", "reads:helper@demo"}) {
+		t.Fatalf("announced daemon row = %+v, %v", row, err)
+	}
+
+	t.Setenv(cciSessionEnv, "")
+	if _, stderr, err := runSplit(t, "post", "--drive", "demo", "--lane", "root", "--kind", "note", "--to", "worker", "hello"); err != nil || stderr != "" {
+		t.Fatalf("post to live daemon lane = stderr %q, err %v; want silent", stderr, err)
+	}
+
+	t.Setenv(cciSessionEnv, "daemon-reads-1")
+	if _, _, err := runSplit(t, "announce", "--role", "daemon", "--pid", pid, "--tag", "reads:helper@demo"); err != nil {
+		t.Fatalf("re-announce replacement tags: %v", err)
+	}
+	if _, _, err := runSplit(t, "announce", "--role", "daemon", "--pid", pid, "--desc", "still running"); err != nil {
+		t.Fatalf("re-announce without --tag: %v", err)
+	}
+	t.Setenv(cciSessionEnv, "")
+	if _, stderr, err := runSplit(t, "post", "--drive", "demo", "--lane", "root", "--kind", "note", "--to", "worker", "after replace"); err != nil || !strings.Contains(stderr, "no live session reads worker on drive demo, never seen") {
+		t.Fatalf("post to removed lane = stderr %q, err %v; want never seen warning", stderr, err)
+	}
+	if _, stderr, err := runSplit(t, "post", "--drive", "demo", "--lane", "root", "--kind", "note", "--to", "helper", "still kept"); err != nil || stderr != "" {
+		t.Fatalf("post to kept lane = stderr %q, err %v; want silent", stderr, err)
+	}
+
+	t.Setenv(cciSessionEnv, "daemon-reads-1")
+	if _, _, err := runSplit(t, "announce", "--role", "daemon", "--pid", pid, "--tag="); err != nil {
+		t.Fatalf("re-announce clear tags: %v", err)
+	}
+	t.Setenv(cciSessionEnv, "")
+	if _, stderr, err := runSplit(t, "post", "--drive", "demo", "--lane", "root", "--kind", "note", "--to", "helper", "after clear"); err != nil || !strings.Contains(stderr, "no live session reads helper on drive demo, never seen") {
+		t.Fatalf("post after --tag= = stderr %q, err %v; want never seen warning", stderr, err)
+	}
+
+	t.Setenv(cciSessionEnv, "daemon-reads-1")
+	if _, _, err := runSplit(t, "announce", "--role", "daemon", "--pid", pid, "--tag", "reads:worker@demo"); err != nil {
+		t.Fatalf("re-announce before kill: %v", err)
+	}
+	_ = child.Process.Kill()
+	_ = child.Wait()
+	t.Setenv(cciSessionEnv, "")
+	if _, stderr, err := runSplit(t, "post", "--drive", "demo", "--lane", "root", "--kind", "note", "--to", "worker", "after exit"); err != nil || !strings.Contains(stderr, "no live session reads worker on drive demo, last seen ") {
+		t.Fatalf("post after daemon exit = stderr %q, err %v; want last seen warning", stderr, err)
 	}
 }

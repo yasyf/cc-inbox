@@ -35,15 +35,35 @@ func newAnnounceCmd() *cobra.Command {
 	var (
 		role, description, lane, drive string
 		tags                           []string
+		pid                            int
 	)
 	cmd := &cobra.Command{
 		Use:   "announce",
 		Short: "Register this session in the machine-wide peer registry so other sessions can find it with cci who",
 		Args:  cobra.NoArgs,
 		RunE: withStore(func(cmd *cobra.Command, st *store.Store, _ []string) error {
-			self, window, err := peerIdentity(cmd.Context())
-			if err != nil {
-				return err
+			var (
+				self   store.PeerKey
+				window store.Window
+				err    error
+			)
+			if cmd.Flags().Changed("pid") {
+				if pid <= 0 {
+					return fmt.Errorf("--pid %d: pid must be positive", pid)
+				}
+				self = SelfPeer(cmd.Context())
+				if self.Session == "" {
+					return errNoPeerSession
+				}
+				window, err = windowOf(pid)
+				if err != nil {
+					return fmt.Errorf("--pid: %w", err)
+				}
+			} else {
+				self, window, err = peerIdentity(cmd.Context())
+				if err != nil {
+					return err
+				}
 			}
 			cwd, err := getwd(cmd.Context())
 			if err != nil {
@@ -54,7 +74,7 @@ func newAnnounceCmd() *cobra.Command {
 					return err
 				}
 			}
-			if _, err := peers.Announce(cmd.Context(), st, peers.Options{Session: self.Session, Agent: self.Agent, Window: window, Cwd: cwd, Role: role, Description: description, Tags: tags, Speak: true}); err != nil {
+			if _, err := peers.Announce(cmd.Context(), st, peers.Options{Env: callerIdentity(cmd.Context()), Session: self.Session, Agent: self.Agent, Window: window, Cwd: cwd, Role: role, Description: description, Tags: tags, Speak: true}); err != nil {
 				return err
 			}
 			return printPeer(cmd, st, self)
@@ -62,9 +82,10 @@ func newAnnounceCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&lane, "lane", "", "bind this thread to this lane, over any lane its posts or its drive binding gave it, so its hooks deliver and block for this lane alone")
 	cmd.Flags().StringVar(&drive, "drive", "", "drive --lane binds on (default: the drive bound to this session, else $"+driveEnv+")")
-	cmd.Flags().StringVar(&role, "role", "", "root, lane, desk, watcher, codex or session (default: inferred from the drive binding)")
+	cmd.Flags().StringVar(&role, "role", "", "root, lane, desk, watcher, codex, daemon or session (default: inferred from the drive binding)")
 	cmd.Flags().StringVar(&description, "desc", "", "what this session is doing, in one line")
-	cmd.Flags().StringSliceVar(&tags, "tag", nil, "free-form tags other sessions can select on (repeatable)")
+	cmd.Flags().StringSliceVar(&tags, "tag", nil, "free-form tags other sessions can select on (repeatable; replaces previous tags, pass --tag= to clear; a daemon declares lanes it reads with reads:<lane>@<drive>)")
+	cmd.Flags().IntVar(&pid, "pid", 0, "process id whose lifetime governs this peer's liveness, instead of the announcing session's window")
 	return cmd
 }
 
@@ -239,9 +260,12 @@ func newWhoCmd() *cobra.Command {
 				return err
 			}
 			unnarrowed := f == peers.Filter{Drive: f.Drive}
-			var agents, idle int
+			var agents, idle, daemons int
 			for _, v := range views {
 				switch {
+				case unnarrowed && v.Role == peers.RoleDaemon:
+					daemons++
+					continue
 				case unnarrowed && v.Lane == "" && (v.Role == peers.RoleAgent || v.Role == peers.RoleWorkflow):
 					agents++
 					continue
@@ -258,8 +282,12 @@ func newWhoCmd() *cobra.Command {
 					}
 				}
 			}
-			if agents+idle == 0 {
+			if agents+idle+daemons == 0 {
 				return nil
+			}
+			if daemons > 0 {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "+%d more: %d subagents or workflow agents holding no lane, %d idle over an hour, %d daemons; --role agent, --role workflow, --role daemon or --all lists them\n", agents+idle+daemons, agents, idle, daemons)
+				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "+%d more: %d subagents or workflow agents holding no lane, %d idle over an hour; --role agent, --role workflow or --all lists them\n", agents+idle, agents, idle)
 			return err
@@ -270,7 +298,7 @@ func newWhoCmd() *cobra.Command {
 	fl.StringVar(&f.Agent, "agent", "", "the subagent or teammate with this agent id or name")
 	fl.StringVar(&f.Origin, "origin", "", "sessions on this node, by id or prefix; - for this machine's own")
 	fl.StringVar(&f.Name, "name", "", "the harness name, as ListAgents prints it")
-	fl.StringVar(&f.Role, "role", "", "root, lane, desk, watcher, codex, agent, workflow or session; workflow lists Workflow tool agents by label")
+	fl.StringVar(&f.Role, "role", "", "root, lane, desk, watcher, codex, daemon, agent, workflow or session; workflow lists Workflow tool agents by label")
 	fl.StringVar(&f.Drive, "drive", "", "sessions bound to this drive")
 	fl.StringVar(&f.Alias, "lane", "", "sessions bound as this lane, or under this alias")
 	fl.StringVar(&f.Tag, "tag", "", "sessions announced with this tag")
@@ -927,8 +955,6 @@ func noticeUnread(ctx context.Context, st *store.Store, drive string, to []strin
 	}
 	targets := make([]unreadTarget, 0, len(to))
 	seen := make(map[[2]string]bool, len(to))
-	singleDrive := ""
-	allSameDrive := true
 	for _, t := range to {
 		if strings.HasPrefix(t, "peer:") {
 			continue
@@ -949,20 +975,11 @@ func noticeUnread(ctx context.Context, st *store.Store, drive string, to []strin
 		}
 		seen[key] = true
 		targets = append(targets, unreadTarget{to: t, lane: lane, drive: targetDrive})
-		if singleDrive == "" {
-			singleDrive = targetDrive
-		} else if singleDrive != targetDrive {
-			allSameDrive = false
-		}
 	}
 	if len(targets) == 0 {
 		return nil
 	}
-	filter := peers.Filter{All: true}
-	if allSameDrive {
-		filter.Drive = singleDrive
-	}
-	views, err := peers.Resolve(ctx, st, filter)
+	views, err := peers.Resolve(ctx, st, peers.Filter{All: true})
 	if err != nil {
 		return err
 	}
@@ -985,17 +1002,17 @@ func noticeUnread(ctx context.Context, st *store.Store, drive string, to []strin
 	}
 	now := st.Now()
 	for _, target := range targets {
+		readsTag := "reads:" + target.lane + "@" + target.drive
 		var live bool
 		var last time.Time
 		for _, v := range views {
-			if v.Drive != target.drive || v.Lane == "" {
-				continue
+			matched := slices.Contains(v.Tags, readsTag)
+			if !matched && v.Drive == target.drive && v.Lane != "" {
+				if matched, err = answers(v, target.lane); err != nil {
+					return err
+				}
 			}
-			ok, err := answers(v, target.lane)
-			if err != nil {
-				return err
-			}
-			if !ok {
+			if !matched {
 				continue
 			}
 			if v.Live {

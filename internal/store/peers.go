@@ -59,9 +59,10 @@ func (p Peer) Key() PeerKey {
 const peerColumns = "session, agent, agent_name, origin, drive, root, lane, role, description, tags, cwd, repo, worktree, branch, remote, pid, pid_started, env, announced_at, seen_at, superseded"
 
 // Announce upserts the thread's announced attributes and leaves its drive
-// binding as Bind and BindLane set it. An empty role, description, tag list
-// or agent name keeps the stored one, so an automatic announce never erases
-// an explicit one. Another session announced from the same process, the one
+// binding as Bind and BindLane set it. An empty role, description or agent
+// name, or a nil tag list, keeps the stored one, so an automatic announce
+// never erases an explicit one; a non-nil tag list, empty included, replaces
+// the stored tags. Another session announced from the same process, the one
 // a /clear replaced, is marked superseded. A peer that names when it was
 // spawned is announced at that time, so its lane cursor starts there.
 func (s *Store) Announce(ctx context.Context, p Peer) (Peer, error) {
@@ -90,10 +91,10 @@ ON CONFLICT (session, agent) DO UPDATE SET origin = excluded.origin,
 	agent_name = CASE WHEN excluded.agent_name = '' THEN sessions.agent_name ELSE excluded.agent_name END,
 	role = CASE WHEN excluded.role = '' THEN sessions.role ELSE excluded.role END,
 	description = CASE WHEN excluded.description = '' THEN sessions.description ELSE excluded.description END,
-	tags = CASE WHEN excluded.tags = '[]' THEN sessions.tags ELSE excluded.tags END,
+	tags = CASE WHEN ? THEN excluded.tags ELSE sessions.tags END,
 	cwd = excluded.cwd, repo = excluded.repo, worktree = excluded.worktree, branch = excluded.branch, remote = excluded.remote,
 	pid = excluded.pid, pid_started = excluded.pid_started, env = excluded.env, announced_at = excluded.announced_at, seen_at = excluded.seen_at, superseded = 0`,
-		p.Session, p.Agent, p.AgentName, s.Self(), p.Role, p.Description, string(tags), p.Cwd, p.Repo, p.Worktree, p.Branch, p.Remote, p.PID, p.PIDStarted, string(env), p.AnnouncedAt.UnixMilli(), now.UnixMilli()); err != nil {
+		p.Session, p.Agent, p.AgentName, s.Self(), p.Role, p.Description, string(tags), p.Cwd, p.Repo, p.Worktree, p.Branch, p.Remote, p.PID, p.PIDStarted, string(env), p.AnnouncedAt.UnixMilli(), now.UnixMilli(), p.Tags != nil); err != nil {
 		return Peer{}, fmt.Errorf("announce %s: %w", p.Key(), err)
 	}
 	if p.PID != 0 && p.Agent == "" {

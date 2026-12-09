@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `cci announce --pid <pid>` ties a peer row's liveness to that process's
+  lifetime with no heartbeat, and `--role daemon` marks a long-running daemon
+  so unnarrowed `cci who` folds it and workspace session resolution skips it.
+  Re-announcing with `--tag` replaces stored tags (and `--tag=` clears them);
+  a live peer carrying `reads:<lane>@<drive>` counts as an exact reader of that
+  lane on that drive for `cci post --to`, silencing unread-lane warnings while
+  its process is alive and warning again with its last-seen time once it exits.
 - `cci tail --claimed` also reads what the session's claims route to it, and
   a batch tag's `+N more` line names it, so the rest of a batch that carried
   github records for a claimed pull request is one command away.

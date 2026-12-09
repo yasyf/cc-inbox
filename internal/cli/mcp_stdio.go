@@ -14,6 +14,7 @@ import (
 
 	"github.com/yasyf/cc-inbox/internal/channel"
 	"github.com/yasyf/cc-inbox/internal/hook"
+	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/store"
 	"github.com/yasyf/cc-inbox/internal/version"
 )
@@ -187,8 +188,8 @@ func workspacePeerBinding(ctx context.Context, st *store.Store, workspace string
 	if canonWS == "" {
 		return stdioBinding{}, false
 	}
-	peers, err := st.Peers(ctx, store.PeerQuery{Local: true, Root: true})
-	if err != nil || len(peers) == 0 {
+	rows, err := st.Peers(ctx, store.PeerQuery{Local: true, Root: true})
+	if err != nil || len(rows) == 0 {
 		return stdioBinding{}, false
 	}
 	var (
@@ -196,9 +197,9 @@ func workspacePeerBinding(ctx context.Context, st *store.Store, workspace string
 		subtreeBound   *store.Peer
 		subtreeUnbound *store.Peer
 	)
-	for i := range peers {
-		p := &peers[i]
-		if p.Session == "" || p.Superseded {
+	for i := range rows {
+		p := &rows[i]
+		if p.Session == "" || p.Superseded || p.Role == peers.RoleDaemon {
 			continue
 		}
 		wt := hook.CanonicalWorkspace(p.Worktree)

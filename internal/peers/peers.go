@@ -36,6 +36,7 @@ const (
 	RoleLane     = "lane"
 	RoleAgent    = "agent"
 	RoleWorkflow = "workflow"
+	RoleDaemon   = "daemon"
 	RoleSession  = "session"
 )
 
