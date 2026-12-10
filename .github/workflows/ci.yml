@@ -3,6 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
   workflow_call:
@@ -19,49 +20,348 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.commit || github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.commit || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ inputs.commit == '' }}
 
 permissions:
   contents: read
 
 jobs:
-  # A merge whose tree a same-repo pull request run already passed skips the suite: one full run per merge.
   gate:
-    if: github.event_name == 'push'
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     permissions:
       actions: write
       contents: read
+      pull-requests: read
     outputs:
       tested: ${{ steps.tree.outputs.tested }}
+      pr_passed: ${{ steps.pr.outputs.passed }}
+      suites: ${{ steps.select.outputs.suites }}
+      rest_packages: ${{ steps.select.outputs.rest_packages }}
     steps:
       - id: tree
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           TREE: ${{ github.event.head_commit.tree_id }}
           REPO_ID: ${{ github.repository_id }}
         run: |
-          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-tree-$TREE" --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $REPO_ID)] | length")"
+          if ! passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-tree-$TREE" --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $REPO_ID)] | length")"; then
+            passed=0
+          fi
           echo "tree $TREE passed in $passed earlier run(s)"
           echo "tested=$([ "$passed" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      # A push to main that owes a release enables release-hourly.yml, whose next hourly run
-      # releases it; it disables itself once it has, so an hour with nothing owed runs no job.
-      - if: ${{ !cancelled() }}
+      - id: pr
+        if: github.event_name == 'push' && steps.tree.outputs.tested != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+
+          def api(path):
+              res = subprocess.run(["gh", "api", path], text=True, capture_output=True)
+              if res.returncode != 0:
+                  return None
+              return json.loads(res.stdout)
+
+          passed = False
+          pulls = api(f"repos/{repo}/commits/{sha}/pulls")
+          if isinstance(pulls, list):
+              heads = list(dict.fromkeys(
+                  p["head"]["sha"]
+                  for p in pulls
+                  if p.get("merged_at") and (p.get("head") or {}).get("sha")
+              ))
+              for head in heads:
+                  runs = api(f"repos/{repo}/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha={head}&per_page=10")
+                  if not isinstance(runs, dict):
+                      continue
+                  for run in runs.get("workflow_runs") or []:
+                      jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
+                      if not isinstance(jobs, dict):
+                          continue
+                      if any(j.get("name") == "checks" and j.get("conclusion") == "success" for j in jobs.get("jobs") or []):
+                          passed = True
+                          break
+                  if passed:
+                      break
+
+          print(f"merged PR head passed pull_request ci.yml: {passed}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"passed={'true' if passed else 'false'}\n")
+          PY
+      - if: ${{ !cancelled() && github.event_name == 'push' }}
         uses: yasyf/cc-skills/.github/actions/release-owed@14bae48af8f2c6c1cf2ebdb6ff039915eb5b2fe4
         with:
           enable: release-hourly.yml
+      - if: ${{ !cancelled() && steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 50
+          path: src
+      - if: ${{ !cancelled() && steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: src/go.mod
+          cache: true
+          cache-dependency-path: src/go.sum
+      - id: select
+        if: ${{ !cancelled() && steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_ID: ${{ github.repository_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          repo_id = os.environ["REPO_ID"]
+          event = os.environ["EVENT_NAME"]
+          before = os.environ.get("EVENT_BEFORE", "")
+
+          def emit(suites, rest_packages=""):
+              suites_json = json.dumps(suites, separators=(",", ":"))
+              label = rest_packages if rest_packages else ("(all)" if "rest" in suites else "(none)")
+              print(f"suites={suites_json} rest_packages={label}")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write(f"suites={suites_json}\n")
+                  out.write(f"rest_packages={rest_packages}\n")
+
+          def emit_all(reason):
+              print(f"selecting all suites: {reason}")
+              emit(["cli", "store", "rest"])
+
+          def run(cmd, *, cwd=None):
+              return subprocess.run(cmd, cwd=cwd, text=True, capture_output=True)
+
+          if event not in ("pull_request", "push"):
+              emit_all(f"event {event}")
+              raise SystemExit(0)
+
+          base = ""
+          if event == "pull_request":
+              res = run(["git", "rev-parse", "--verify", "-q", "HEAD^1"], cwd="src")
+              if res.returncode == 0:
+                  base = res.stdout.strip()
+          elif before and before != "0" * 40:
+              res = run(["git", "rev-parse", "--verify", "-q", f"{before}^{{commit}}"], cwd="src")
+              if res.returncode == 0:
+                  base = res.stdout.strip()
+
+          if not base:
+              emit_all("base commit unavailable")
+              raise SystemExit(0)
+
+          log = run(["git", "log", "--first-parent", "-n", "10", "--format=%H %T", base], cwd="src")
+          if log.returncode != 0:
+              emit_all("git log failed")
+              raise SystemExit(0)
+
+          ancestor = ""
+          for line in log.stdout.splitlines():
+              commit, tree = line.split()
+              api = run([
+                  "gh", "api",
+                  f"repos/{repo}/actions/artifacts?name=ci-tree-{tree}",
+                  "--jq",
+                  f"[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == {repo_id})] | length",
+              ])
+              if api.returncode != 0:
+                  emit_all("artifact lookup failed")
+                  raise SystemExit(0)
+              if int(api.stdout.strip()) > 0:
+                  ancestor = commit
+                  break
+
+          if not ancestor:
+              emit_all("no passing ancestor in last 10 first-parent commits")
+              raise SystemExit(0)
+
+          diff = run(["git", "diff", "--name-only", "--no-renames", "-z", f"{ancestor}..HEAD"], cwd="src")
+          if diff.returncode != 0:
+              emit_all("git diff failed")
+              raise SystemExit(0)
+
+          changed = [p for p in diff.stdout.split("\0") if p]
+          if not changed:
+              print(f"no changed files since passing ancestor {ancestor}")
+              emit([])
+              raise SystemExit(0)
+
+          run_all_files = {
+              "go.mod",
+              "go.sum",
+              ".github/workflows/ci.yml",
+              ".github/weekly-tests.txt",
+              ".github/scripts/weekly-tests",
+          }
+          for path in changed:
+              if path in run_all_files:
+                  emit_all(f"global input changed: {path}")
+                  raise SystemExit(0)
+
+          listed = run(["go", "list", "-test", "-json", "./..."], cwd="src")
+          if listed.returncode != 0:
+              emit_all("go list failed")
+              raise SystemExit(0)
+
+          decoder = json.JSONDecoder()
+          items = []
+          pos = 0
+          text = listed.stdout
+          length = len(text)
+          while pos < length:
+              while pos < length and text[pos].isspace():
+                  pos += 1
+              if pos >= length:
+                  break
+              obj, pos = decoder.raw_decode(text, pos)
+              items.append(obj)
+
+          repo_root = Path("src").resolve()
+          dir_to_pkg = {}
+          all_pkgs = set()
+          module_path = ""
+          for obj in items:
+              imp = obj["ImportPath"]
+              if not obj.get("ForTest") and not imp.endswith(".test"):
+                  rel = Path(obj["Dir"]).resolve().relative_to(repo_root).as_posix()
+                  dir_to_pkg[rel] = imp
+                  all_pkgs.add(imp)
+                  if not module_path and obj.get("Module"):
+                      module_path = obj["Module"]["Path"]
+
+          embed_to_pkg = {}
+          for obj in items:
+              imp = obj["ImportPath"]
+              if imp.endswith(".test") or "Dir" not in obj:
+                  continue
+              rel = Path(obj["Dir"]).resolve().relative_to(repo_root).as_posix()
+              pkg = dir_to_pkg.get(rel)
+              if not pkg:
+                  continue
+              for field in ("EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles"):
+                  for ef in obj.get(field) or []:
+                      ef_path = ef if rel == "." else f"{rel}/{ef}"
+                      embed_to_pkg[ef_path] = pkg
+
+          pkg_deps = {pkg: {pkg} for pkg in all_pkgs}
+          for obj in items:
+              imp = obj["ImportPath"]
+              for_test = obj.get("ForTest", "")
+              if for_test:
+                  owner = for_test
+              elif imp.endswith(".test"):
+                  owner = imp.removesuffix(".test")
+              else:
+                  owner = imp
+              if owner not in pkg_deps:
+                  continue
+              base_imp = imp.split(" ", 1)[0]
+              if base_imp in all_pkgs:
+                  pkg_deps[owner].add(base_imp)
+              for dep in obj.get("Deps") or []:
+                  base_dep = dep.split(" ", 1)[0]
+                  if base_dep in all_pkgs:
+                      pkg_deps[owner].add(base_dep)
+
+          def map_to_pkg(path):
+              if path in embed_to_pkg:
+                  return embed_to_pkg[path]
+              parts = path.split("/")
+              parent = "/".join(parts[:-1]) if len(parts) > 1 else "."
+              if parent in dir_to_pkg:
+                  return dir_to_pkg[parent]
+              for i in range(len(parts) - 2, -1, -1):
+                  if parts[i] == "testdata":
+                      prefix = "/".join(parts[:i]) if i > 0 else "."
+                      if prefix in dir_to_pkg:
+                          return dir_to_pkg[prefix]
+              return None
+
+          def is_inert(path):
+              return (
+                  path.endswith(".md")
+                  or path.startswith("plugin/")
+                  or path.startswith(".claude/")
+                  or path.startswith(".github/workflows/")
+              )
+
+          changed_pkgs = set()
+          for path in changed:
+              pkg = map_to_pkg(path)
+              if pkg is not None:
+                  changed_pkgs.add(pkg)
+              elif is_inert(path):
+                  continue
+              else:
+                  emit_all(f"non-package non-inert file changed: {path}")
+                  raise SystemExit(0)
+
+          if not changed_pkgs:
+              print(f"only inert files changed since passing ancestor {ancestor}")
+              emit([])
+              raise SystemExit(0)
+
+          affected = sorted(pkg for pkg, deps in pkg_deps.items() if deps & changed_pkgs)
+          cli_pkg = f"{module_path}/internal/cli"
+          store_pkg = f"{module_path}/internal/store"
+          suites = []
+          if cli_pkg in affected:
+              suites.append("cli")
+          if store_pkg in affected:
+              suites.append("store")
+          all_rest = sorted(p for p in all_pkgs if p not in (cli_pkg, store_pkg))
+          rest_pkgs = [p for p in affected if p not in (cli_pkg, store_pkg)]
+          if rest_pkgs:
+              suites.append("rest")
+          rest_out = "" if rest_pkgs == all_rest else " ".join(rest_pkgs)
+          print(f"passing ancestor {ancestor}, changed_pkgs={sorted(changed_pkgs)}, affected={len(affected)}/{len(all_pkgs)}")
+          emit(suites, rest_out)
+          PY
+
+  compile:
+    needs: gate
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' && needs.gate.outputs.pr_passed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Compile, vet and compile race tests
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race -run '^$' ./...
 
   test:
     needs: gate
-    if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' && needs.gate.outputs.pr_passed != 'true' && needs.gate.outputs.suites != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        suite: [cli, store, rest]
+        suite: ${{ fromJSON(needs.gate.outputs.suites || '["cli","store","rest"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,19 +372,26 @@ jobs:
           cache: true
       - name: Install tmux
         run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
-      - name: Test (race, ${{ matrix.suite }})
+      - name: Test (race, ${{ matrix.suite }}${{ matrix.suite == 'rest' && needs.gate.outputs.rest_packages != '' && ', selected' || '' }})
         env:
           SUITE: ${{ matrix.suite }}
+          REST_PACKAGES: ${{ needs.gate.outputs.rest_packages }}
         run: |
           case "$SUITE" in
-            rest) mapfile -t packages < <(go list ./... | grep -Ev '/internal/(cli|store)$') ;;
+            rest)
+              if [ -n "$REST_PACKAGES" ]; then
+                read -ra packages <<< "$REST_PACKAGES"
+              else
+                mapfile -t packages < <(go list ./... | grep -Ev '/internal/(cli|store)$')
+              fi
+              ;;
             *) packages=("./internal/$SUITE") ;;
           esac
           go test -json -race -timeout 12m -skip "$(.github/scripts/weekly-tests all)" "${packages[@]}"
 
   checks:
     needs: gate
-    if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -123,8 +430,8 @@ jobs:
 
   provisioning-candidate:
     name: Prepublication Darwin arm64 provisioning candidate
-    needs: [test, checks]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.checks.result == 'success' }}
+    needs: [gate, test, checks]
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.result == 'success' && needs.checks.result == 'success' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.gate.outputs.suites == '[]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
