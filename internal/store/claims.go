@@ -68,30 +68,33 @@ func (s *Store) Unclaim(ctx context.Context, c Claim) (bool, error) {
 
 func routesClaims(ctx context.Context, q querier, session string) (bool, error) {
 	var held bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM claims WHERE session = ? AND kind IN ('pr', 'build'))", session).Scan(&held); err != nil {
-		return false, fmt.Errorf("look for claimed pull requests and builds: %w", err)
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM claims WHERE session = ? AND kind IN ('pr', 'build', 'stack'))", session).Scan(&held); err != nil {
+		return false, fmt.Errorf("look for claimed pull requests, builds and stacks: %w", err)
 	}
 	return held, nil
 }
 
-func (s *Store) claimedKeys(ctx context.Context, session string) (prs, builds []string, err error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT kind, key FROM claims WHERE session = ? AND kind IN ('pr', 'build')", session)
+func (s *Store) claimedKeys(ctx context.Context, session string) (prs, builds, stacks []string, err error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT kind, key FROM claims WHERE session = ? AND kind IN ('pr', 'build', 'stack')", session)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list claimed pull requests and builds: %w", err)
+		return nil, nil, nil, fmt.Errorf("list claimed pull requests, builds and stacks: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var kind, key string
 		if err := rows.Scan(&kind, &key); err != nil {
-			return nil, nil, fmt.Errorf("scan claimed pull request or build: %w", err)
+			return nil, nil, nil, fmt.Errorf("scan claimed pull request, build or stack: %w", err)
 		}
-		if kind == "build" {
+		switch kind {
+		case "build":
 			builds = append(builds, key)
-		} else {
+		case "stack":
+			stacks = append(stacks, key)
+		default:
 			prs = append(prs, key)
 		}
 	}
-	return prs, builds, rows.Err()
+	return prs, builds, stacks, rows.Err()
 }
 
 // ClaimFilter selects claims; every set field must match. A build key

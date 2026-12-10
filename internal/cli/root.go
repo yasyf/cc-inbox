@@ -239,7 +239,7 @@ func (f *readFlags) register(cmd *cobra.Command, since string, filters bool, bud
 		cmd.Flags().StringVar(&f.target, "target", "", "only records about this release target")
 		cmd.Flags().Var((*prFlag)(&f.pr), "pr", "only records about this pull request: a number, owner/repo#N, or URL")
 		cmd.Flags().StringVar(&f.origin, "origin", "", "only records written on this node (cci node prints its id)")
-		cmd.Flags().BoolVar(&f.claimed, "claimed", false, "also read what this session's claims route to it: ejections, merges, github and release records of the pull requests and builds it claims")
+		cmd.Flags().BoolVar(&f.claimed, "claimed", false, "also read what this session's claims route to it: ejections, merges, github and release records of the pull requests, builds and stacks it claims")
 	}
 	cmd.Flags().StringVar(&f.since, "since", since, "a seq (#123 or 123), a duration (2h, 5d, 1w), a Pacific clock time (9:00 AM, 21:30, 12:0x), a date (2026-10-26), or an RFC3339 time")
 	cmd.Flags().Int64Var(&f.sinceSeq, "since-seq", 0, "read after this internal store sequence")

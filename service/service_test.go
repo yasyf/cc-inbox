@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -103,6 +104,39 @@ func TestAReleaseReachesTheSessionThatClaimsItsBuild(t *testing.T) {
 		if want == 1 && (recs[0].Kind != kinds.Release || len(recs[0].Refs.Builds) != 2 || recs[0].Fields.Outcome != "converged") {
 			t.Fatalf("%s heard %+v", session, recs[0])
 		}
+	}
+}
+
+func TestAReleaseReachesTheSessionThatClaimsItsStack(t *testing.T) {
+	srv := relaytest.NewServer(t)
+	svc := serviceKey(t)
+	st, owner := relaytest.JoinOwner(t, srv, svc)
+	ctx := context.Background()
+	stack := "sandsql/plat-usw2-staging"
+	if _, err := st.Claim(ctx, store.Claim{Session: "waiter", Rel: "watches", Kind: "stack", Key: stack}); err != nil {
+		t.Fatal(err)
+	}
+	err := writer(srv, svc, owner.Identity.PublicKey()).Post(ctx, service.Record{
+		ID: "release:19053:sandsql", Drive: "release", Kind: "release", At: time.Now(), Text: stack + " applied",
+		Stacks: []string{stack}, Outcome: "applied",
+	})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	if got, err := owner.Pull(ctx, 0, nil); err != nil || got.Inserted != 1 {
+		t.Fatalf("owner pull = %+v, %v; want 1 inserted", got, err)
+	}
+	recs, err := st.Query(ctx, store.Subscription{Session: "waiter", Drive: "d", Reader: "worker"}.Filter())
+	if err != nil || len(recs) != 1 || recs[0].Kind != kinds.Release || !slices.Equal(recs[0].Refs.Stacks, []string{stack}) || recs[0].Fields.Outcome != "applied" {
+		t.Fatalf("waiter heard %+v, %v", recs, err)
+	}
+	broadcast, err := st.Query(ctx, store.Subscription{Session: "bystander", Drive: "release", Reader: "watcher", Kinds: []kinds.Kind{kinds.Release}}.Filter())
+	if err != nil || len(broadcast) != 0 {
+		t.Fatalf("broadcast subscriber heard %+v, %v; want none for applied", broadcast, err)
+	}
+	tailed, err := st.Query(ctx, store.Filter{Drive: "release", Kinds: []kinds.Kind{kinds.Release}})
+	if err != nil || len(tailed) != 1 {
+		t.Fatalf("plain tail read %+v, %v; want 1", tailed, err)
 	}
 }
 

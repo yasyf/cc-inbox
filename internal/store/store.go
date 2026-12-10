@@ -791,7 +791,7 @@ func Validate(r Record) error {
 var (
 	modes          = []string{"platy", "cli", "manual", "walker"}
 	outcomes       = []string{"passed", "failed", "pending", "cancelled"}
-	kindOutcomes   = map[kinds.Kind][]string{kinds.Release: {"held", "converged"}}
+	kindOutcomes   = map[kinds.Kind][]string{kinds.Release: {"held", "converged", "applied"}}
 	sourceOutcomes = []kinds.Kind{kinds.Github, kinds.Queue, kinds.Ejected}
 )
 

@@ -935,7 +935,7 @@ func (m *ReadModel) prepared(ctx context.Context, s *Store, f Filter) (Filter, b
 	}
 	if f.ClaimedBy != "" {
 		var err error
-		if f.claimed, f.claimedBuilds, err = s.claimedKeys(ctx, f.ClaimedBy); err != nil {
+		if f.claimed, f.claimedBuilds, f.claimedStacks, err = s.claimedKeys(ctx, f.ClaimedBy); err != nil {
 			m.failures.Add(1)
 			return f, false
 		}
@@ -1178,7 +1178,7 @@ func (sel *modelSelection) candidates() [][]int32 {
 			lists = append(lists, m.byKind[pairKey(followed, m.idOf(string(k)))])
 		}
 	}
-	if len(f.claimed) > 0 || len(f.claimedBuilds) > 0 {
+	if len(f.claimed) > 0 || len(f.claimedBuilds) > 0 || len(f.claimedStacks) > 0 {
 		for _, route := range claimRoutes {
 			lists = append(lists, m.byKind[pairKey(m.idOf(route.drive), m.idOf(route.kind))])
 		}
@@ -1267,9 +1267,19 @@ func (sel *modelSelection) matches(r *modelRow) (selected, proved bool) {
 		return false, false
 	}
 	v := sel.m.view(r)
-	if !sel.scoped(&v) && !sel.peerBranch(&v) && !sel.readerBranch(&v) && !sel.followBranch(&v) {
-		if claimed, proved := sel.claimBranch(&v); !claimed || !proved {
-			return false, proved
+	scoped, ok := sel.scoped(&v)
+	if !ok {
+		return false, false
+	}
+	if !scoped && !sel.peerBranch(&v) && !sel.readerBranch(&v) {
+		followed, ok := sel.followBranch(&v)
+		if !ok {
+			return false, false
+		}
+		if !followed {
+			if claimed, ok := sel.claimBranch(&v); !claimed || !ok {
+				return false, ok
+			}
 		}
 	}
 	if f.Origin != "" && v.from != f.Origin {
@@ -1363,25 +1373,43 @@ func (sel *modelSelection) fresh(v *modelView) bool {
 	return v.row.at >= sel.f.aliasSince || v.row.at >= sel.f.aliasOrders && sel.orders[v.kind]
 }
 
-func (sel *modelSelection) scoped(v *modelView) bool {
+func (sel *modelSelection) quietApplied(v *modelView) (quiet, proved bool) {
+	if !sel.f.QuietApplied || v.kind != string(kinds.Release) {
+		return false, true
+	}
+	var fields routedFields
+	if err := json.Unmarshal([]byte(sel.m.textOf(v.row).fields), &fields); err != nil {
+		return false, false
+	}
+	return fields.Outcome == "applied", true
+}
+
+func (sel *modelSelection) scoped(v *modelView) (selected, proved bool) {
 	f := sel.f
 	if v.drive != f.Drive {
-		return false
+		return false, true
 	}
 	if f.For != "" {
 		addressed := anyOf(v.addressees.to, sel.forNames) && sel.addressedKinds(v)
 		broadcast := (v.addressees.raw == "[]" || v.addressees.all) &&
 			!slices.Contains(sel.forNames, v.lane) && !slices.Contains(sel.forHooks, v.source) && sel.selectors(v)
+		if !addressed && broadcast {
+			quiet, ok := sel.quietApplied(v)
+			if !ok {
+				return false, false
+			}
+			broadcast = !quiet
+		}
 		if !addressed && !broadcast {
-			return false
+			return false, true
 		}
 	} else if !sel.selectors(v) {
-		return false
+		return false, true
 	}
 	if f.Addressed != "" && !sel.recipient(v, sel.addressed) {
-		return false
+		return false, true
 	}
-	return f.To == "" || sel.toMatches(v)
+	return f.To == "" || sel.toMatches(v), true
 }
 
 func (sel *modelSelection) toMatches(v *modelView) bool {
@@ -1406,17 +1434,23 @@ func (sel *modelSelection) readerBranch(v *modelView) bool {
 	return sel.addressedKinds(v)
 }
 
-func (sel *modelSelection) followBranch(v *modelView) bool {
+func (sel *modelSelection) followBranch(v *modelView) (selected, proved bool) {
 	for _, follow := range sel.f.Follow {
 		if v.drive == follow.Drive && (v.addressees.raw == "[]" || v.addressees.all) && slices.Contains(follow.Kinds, kinds.Kind(v.kind)) {
-			return true
+			quiet, ok := sel.quietApplied(v)
+			if !ok {
+				return false, false
+			}
+			if !quiet {
+				return true, true
+			}
 		}
 	}
-	return false
+	return false, true
 }
 
 func (sel *modelSelection) claimBranch(v *modelView) (selected, proved bool) {
-	if len(sel.f.claimed) == 0 && len(sel.f.claimedBuilds) == 0 || !slices.Contains(claimRoutes, claimRoute{drive: v.drive, kind: v.kind}) {
+	if len(sel.f.claimed) == 0 && len(sel.f.claimedBuilds) == 0 && len(sel.f.claimedStacks) == 0 || !slices.Contains(claimRoutes, claimRoute{drive: v.drive, kind: v.kind}) {
 		return false, true
 	}
 	if v.kind == releaseRoute.kind {
@@ -1426,6 +1460,8 @@ func (sel *modelSelection) claimBranch(v *modelView) (selected, proved bool) {
 		}
 		return slices.ContainsFunc(refs.Builds, func(build string) bool {
 			return slices.ContainsFunc(sel.f.claimedBuilds, func(key string) bool { return build == key || strings.HasSuffix(build, "/builds/"+key) })
+		}) || slices.ContainsFunc(refs.Stacks, func(stack string) bool {
+			return slices.Contains(sel.f.claimedStacks, stack)
 		}), true
 	}
 	refs, _ := sel.m.refsOf(v.row)
