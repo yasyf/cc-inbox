@@ -323,6 +323,12 @@ func TestNamedDriveHintMatchesCaller(t *testing.T) {
 		if got, isErr := callTool(t, "post", map[string]any{"drive": "x", "lane": "claude-api", "kind": "note", "text": "mcp"}); isErr || !strings.Contains(got, wantMCP) {
 			t.Fatalf("claude mcp post = %q, %v; want %q", got, isErr, wantMCP)
 		}
+		if got, isErr := callTool(t, "post", map[string]any{
+			"drive": "x", "lane": "claude-api", "kind": "note",
+			"records": []map[string]any{{"text": "mb1"}, {"text": "mb2"}},
+		}); isErr || strings.Count(got, wantMCP) != 1 {
+			t.Fatalf("claude mcp batch = %q, %v; want %q once", got, isErr, wantMCP)
+		}
 		if got, isErr := callTool(t, "close", map[string]any{"drive": "x", "lane": "claude-api", "seqs": []any{1}, "how": "answer", "text": "yes"}); isErr || !strings.Contains(got, wantMCP) {
 			t.Fatalf("claude mcp close = %q, %v; want %q", got, isErr, wantMCP)
 		}
@@ -359,6 +365,56 @@ func TestNamedDriveHintMatchesCaller(t *testing.T) {
 		}
 		if _, errOut, err := runSplit(t, "post", "--drive", "x", "--lane", "sub-worker", "--kind", "note", "--text", "bound"); err != nil || strings.Contains(errOut, "--drive binds nothing") {
 			t.Fatalf("bound subagent post = errOut %q err %v; want no hint", errOut, err)
+		}
+		return
+
+	case "claude-session-override":
+		t.Setenv("CCI_SESSION_ID", "019a3c3e-child")
+		const (
+			wantCLI = "cci: --drive binds nothing; to hear replies to override-worker run cci announce --drive x --lane override-worker"
+			wantMCP = "hint: --drive binds nothing; to hear replies to override-worker run cci announce --drive x --lane override-worker"
+		)
+		out, errOut, err := runSplit(t, "post", "--drive", "x", "--lane", "override-worker", "--kind", "note", "--text", "override cli")
+		if err != nil || strings.Contains(out, "--drive binds nothing") || !strings.Contains(errOut, wantCLI) || strings.Contains(errOut, "cci subscribe") {
+			t.Fatalf("override cli post = out %q errOut %q err %v; want announce hint %q on stderr only", out, errOut, err, wantCLI)
+		}
+		if got, isErr := callTool(t, "post", map[string]any{"drive": "x", "lane": "override-worker", "kind": "note", "text": "override mcp"}); isErr || !strings.Contains(got, wantMCP) || strings.Contains(got, "cci subscribe") {
+			t.Fatalf("override mcp post = %q, %v; want announce hint %q", got, isErr, wantMCP)
+		}
+		if got, isErr := callTool(t, "post", map[string]any{
+			"drive": "x", "lane": "override-worker", "kind": "note",
+			"records": []map[string]any{{"text": "om1"}, {"text": "om2"}},
+		}); isErr || strings.Count(got, wantMCP) != 1 || strings.Contains(got, "cci subscribe") {
+			t.Fatalf("override mcp batch = %q, %v; want announce hint %q once", got, isErr, wantMCP)
+		}
+		if _, _, err := runSplit(t, "announce", "--drive", "x", "--lane", "override-worker"); err != nil {
+			t.Fatalf("hinted announce: %v", err)
+		}
+		if _, errOut, err := runSplit(t, "post", "--drive", "x", "--lane", "override-worker", "--kind", "note", "--text", "bound"); err != nil || strings.Contains(errOut, "--drive binds nothing") {
+			t.Fatalf("bound override post = errOut %q err %v; want no hint", errOut, err)
+		}
+		return
+
+	case "drive-use":
+		const (
+			wantCLI = "cci: --drive binds nothing; to hear replies to drive-worker run cci subscribe --drive x --reader drive-worker"
+			wantMCP = "hint: --drive binds nothing; to hear replies to drive-worker run cci subscribe --drive x --reader drive-worker"
+		)
+		if _, _, err := runSplit(t, "drive", "use", "x"); err != nil {
+			t.Fatalf("drive use x: %v", err)
+		}
+		out, errOut, err := runSplit(t, "post", "--drive", "x", "--lane", "drive-worker", "--kind", "note", "--text", "drive use cli")
+		if err != nil || strings.Contains(out, "--drive binds nothing") || !strings.Contains(errOut, wantCLI) {
+			t.Fatalf("drive-use cli post = out %q errOut %q err %v; want hint %q on stderr only", out, errOut, err, wantCLI)
+		}
+		if got, isErr := callTool(t, "post", map[string]any{"drive": "x", "lane": "drive-worker", "kind": "note", "text": "drive use mcp"}); isErr || !strings.Contains(got, wantMCP) {
+			t.Fatalf("drive-use mcp post = %q, %v; want %q", got, isErr, wantMCP)
+		}
+		if got, isErr := callTool(t, "post", map[string]any{
+			"drive": "x", "lane": "drive-worker", "kind": "note",
+			"records": []map[string]any{{"text": "dm1"}, {"text": "dm2"}},
+		}); isErr || strings.Count(got, wantMCP) != 1 {
+			t.Fatalf("drive-use mcp batch = %q, %v; want %q once", got, isErr, wantMCP)
 		}
 		return
 
@@ -401,6 +457,8 @@ func TestNamedDriveHintMatchesCaller(t *testing.T) {
 
 	inClaudeWindow(t, test, home, "019a3c3e-claude-main", "CCI_TEST_HINT=claude-main")
 	inClaudeWindow(t, test, home, "019a3c3e-claude-sub", "CCI_TEST_HINT=claude-subagent", "CCI_AGENT_ID=agent-sub")
+	inClaudeWindow(t, test, home, "019a3c3e-claude-parent", "CCI_TEST_HINT=claude-session-override")
+	inClaudeWindow(t, test, home, "019a3c3e-drive-use", "CCI_TEST_HINT=drive-use")
 	inWindow(t, test, home, "019a3c3e-codex", "CCI_TEST_HINT=codex")
 
 	st, err = store.Open(ctx, home)
@@ -414,10 +472,114 @@ func TestNamedDriveHintMatchesCaller(t *testing.T) {
 	}{
 		{store.PeerKey{Session: "019a3c3e-claude-main"}, "claude-api"},
 		{store.PeerKey{Session: "019a3c3e-claude-sub", Agent: "agent-sub"}, "sub-worker"},
+		{store.PeerKey{Session: "019a3c3e-child"}, "override-worker"},
 		{store.PeerKey{Session: "019a3c3e-codex"}, "codex-lane"},
 	} {
 		if b, bound, err := st.Binding(ctx, want.key); err != nil || !bound || b.Drive != "x" || b.Lane != want.lane {
 			t.Fatalf("binding of %s after hinted command = %+v, %v, %v; want %s on x", want.key, b, bound, err, want.lane)
 		}
+	}
+	if b, bound, err := st.Binding(ctx, store.PeerKey{Session: "019a3c3e-claude-parent"}); err != nil || bound {
+		t.Fatalf("parent binding after child override announce = %+v, %v, %v; want none", b, bound, err)
+	}
+	if b, bound, err := st.Binding(ctx, store.PeerKey{Session: "019a3c3e-drive-use"}); err != nil || !bound || b.Drive != "x" || b.Root || b.Lane != "" {
+		t.Fatalf("drive-use binding after --drive posts = %+v, %v, %v; want drive x with Root=false Lane=\"\"", b, bound, err)
+	}
+}
+
+func TestBatchBindHintSuppression(t *testing.T) {
+	const test = "TestBatchBindHintSuppression"
+	if mode := os.Getenv("CCI_TEST_BATCH_HINT"); mode != "" {
+		switch mode {
+		case "cli-mixed-drive":
+			batchPath := filepath.Join(t.TempDir(), "batch.json")
+			if err := os.WriteFile(batchPath, []byte(`[{"drive":"b","lane":"worker","kind":"note","text":"explicit b"},{"lane":"other","kind":"note","text":"implicit a"}]`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			const want = "cci: --drive binds nothing; to hear replies to worker run cci subscribe --drive b --reader worker"
+			out, errOut, err := runSplit(t, "post", "--batch", batchPath)
+			if err != nil || strings.Contains(out, "--drive binds nothing") || strings.Count(errOut, want) != 1 {
+				t.Fatalf("cli mixed-drive batch = out %q errOut %q err %v; want %q once on stderr", out, errOut, err, want)
+			}
+		case "cli-mixed-lane":
+			batchPath := filepath.Join(t.TempDir(), "batch.json")
+			if err := os.WriteFile(batchPath, []byte(`[{"drive":"a","lane":"worker","kind":"note","text":"explicit worker"},{"lane":"other","kind":"note","text":"implicit other"}]`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			const want = "cci: --drive binds nothing; to hear replies to worker run cci subscribe --drive a --reader worker"
+			out, errOut, err := runSplit(t, "post", "--batch", batchPath)
+			if err != nil || strings.Contains(out, "--drive binds nothing") || strings.Count(errOut, want) != 1 {
+				t.Fatalf("cli mixed-lane batch = out %q errOut %q err %v; want %q once on stderr", out, errOut, err, want)
+			}
+		case "cli-same-target":
+			batchPath := filepath.Join(t.TempDir(), "batch.json")
+			if err := os.WriteFile(batchPath, []byte(`[{"drive":"a","lane":"worker","kind":"note","text":"explicit worker"},{"lane":"worker","kind":"note","text":"implicit worker"}]`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, errOut, err := runSplit(t, "post", "--batch", batchPath)
+			if err != nil || strings.Contains(out, "--drive binds nothing") || strings.Contains(errOut, "--drive binds nothing") {
+				t.Fatalf("cli same-target batch = out %q errOut %q err %v; want no hint", out, errOut, err)
+			}
+		case "mcp-explicit":
+			const want = "hint: --drive binds nothing; to hear replies to worker run cci subscribe --drive b --reader worker"
+			got, isErr := callTool(t, "post", map[string]any{
+				"drive": "b", "lane": "worker", "kind": "note",
+				"records": []map[string]any{{"text": "m1"}, {"text": "m2"}},
+			})
+			if isErr || strings.Count(got, want) != 1 {
+				t.Fatalf("mcp explicit batch = %q, %v; want %q once", got, isErr, want)
+			}
+		case "mcp-implicit":
+			got, isErr := callTool(t, "post", map[string]any{
+				"lane": "worker", "kind": "note",
+				"records": []map[string]any{{"text": "m1"}, {"text": "m2"}},
+			})
+			if isErr || strings.Contains(got, "--drive binds nothing") {
+				t.Fatalf("mcp implicit batch = %q, %v; want no hint", got, isErr)
+			}
+		default:
+			t.Fatalf("unknown mode %q", mode)
+		}
+		return
+	}
+
+	for _, tc := range []struct {
+		mode      string
+		wantBound bool
+		wantDrive string
+		wantLane  string
+	}{
+		{"cli-mixed-drive", true, "a", "other"},
+		{"cli-mixed-lane", true, "a", "other"},
+		{"cli-same-target", true, "a", "worker"},
+		{"mcp-explicit", false, "", ""},
+		{"mcp-implicit", true, "a", "worker"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			home := t.TempDir()
+			session := "019a3c3e-batch-" + tc.mode
+			inClaudeWindow(t, test, home, session, "CCI_TEST_BATCH_HINT="+tc.mode, "CLAUDE_LONG_RUNNING_DRIVE=a")
+
+			ctx := t.Context()
+			st, err := store.Open(ctx, home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = st.Close() }()
+			b, bound, err := st.Binding(ctx, store.PeerKey{Session: session})
+			if err != nil || bound != tc.wantBound || bound && (b.Drive != tc.wantDrive || b.Lane != tc.wantLane) {
+				t.Fatalf("binding after %s = %+v, %v, %v; want bound=%v %s@%s", tc.mode, b, bound, err, tc.wantBound, tc.wantLane, tc.wantDrive)
+			}
+			if tc.mode == "cli-mixed-drive" {
+				bRecs, err := st.Query(ctx, store.Filter{Drive: "b", Lanes: []string{"worker"}})
+				if err != nil || len(bRecs) != 1 || bRecs[0].Text != "explicit b" {
+					t.Fatalf("drive b worker records = %+v, %v; want one record", bRecs, err)
+				}
+				aRecs, err := st.Query(ctx, store.Filter{Drive: "a", Lanes: []string{"other"}})
+				if err != nil || len(aRecs) != 1 || aRecs[0].Text != "implicit a" {
+					t.Fatalf("drive a other records = %+v, %v; want one record", aRecs, err)
+				}
+			}
+		})
 	}
 }

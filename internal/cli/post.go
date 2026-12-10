@@ -43,10 +43,14 @@ const (
 	bindHintPrefix = "cci: --drive binds nothing; to hear replies to "
 )
 
+type bindTarget struct {
+	drive, lane string
+}
+
 type postPlan struct {
 	write    store.Write
 	resolved []store.Record
-	hint     string
+	hint     bindTarget
 	asJSON   bool
 }
 
@@ -408,7 +412,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 		var (
 			bind   *store.LaneBinding
 			binder string
-			hint   string
+			hint   bindTarget
 		)
 		if binds {
 			holds, err := refuseSecondBinder(cmd.Context(), st, self, window, r.Drive, lane, at)
@@ -426,7 +430,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 					return postPlan{}, err
 				}
 				if !bound || !b.Root && b.Lane == "" {
-					hint = bindHint(cmd.Context(), r.Drive, lane)
+					hint = bindTarget{drive: r.Drive, lane: lane}
 				}
 			}
 		}
@@ -616,16 +620,17 @@ func commitPosts(cmd *cobra.Command, st *store.Store, plans []postPlan) error {
 			}
 		}
 	}
-	if w.Bind == nil {
-		seen := map[string]bool{}
-		for _, p := range plans {
-			if p.hint == "" || seen[p.hint] {
-				continue
-			}
-			seen[p.hint] = true
-			if _, err := fmt.Fprintln(cmd.ErrOrStderr(), p.hint); err != nil {
-				return err
-			}
+	seen := map[bindTarget]bool{}
+	for _, p := range plans {
+		if p.hint == (bindTarget{}) || seen[p.hint] {
+			continue
+		}
+		if w.Bind != nil && w.Bind.Drive == p.hint.drive && store.SameLane(w.Bind.Lane, p.hint.lane) {
+			continue
+		}
+		seen[p.hint] = true
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), bindHint(cmd.Context(), p.hint.drive, p.hint.lane)); err != nil {
+			return err
 		}
 	}
 	autoSteerPosted(cmd.Context(), st, fresh)
@@ -633,7 +638,7 @@ func commitPosts(cmd *cobra.Command, st *store.Store, plans []postPlan) error {
 }
 
 func bindHint(ctx context.Context, drive, lane string) string {
-	if _, _, err := thisSession(ctx); err == nil {
+	if _, session, err := thisSession(ctx); err == nil && session == SelfPeer(ctx).Session {
 		return fmt.Sprintf("%s%s run cci subscribe --drive %s --reader %s", bindHintPrefix, lane, drive, lane)
 	}
 	return fmt.Sprintf("%s%s run cci announce --drive %s --lane %s", bindHintPrefix, lane, drive, lane)
