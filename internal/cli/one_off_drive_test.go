@@ -583,3 +583,43 @@ func TestBatchBindHintSuppression(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchBindHintPartialSuppression(t *testing.T) {
+	const (
+		test       = "TestBatchBindHintPartialSuppression"
+		session    = "019a3c3e-batch-partial"
+		wantHelper = "cci: --drive binds nothing; to hear replies to helper run cci subscribe --drive b --reader helper"
+	)
+	if os.Getenv("CCI_TEST_BATCH_PARTIAL_HINT") == "1" {
+		batchPath := filepath.Join(t.TempDir(), "batch.json")
+		if err := os.WriteFile(batchPath, []byte(`[{"drive":"a","lane":"worker","kind":"note","text":"explicit a"},{"drive":"b","lane":"helper","kind":"note","text":"explicit b"},{"lane":"worker","kind":"note","text":"implicit a"}]`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, err := runSplit(t, "post", "--batch", batchPath)
+		if err != nil || strings.Contains(out, "--drive binds nothing") || strings.Contains(errOut, "worker") || strings.Count(errOut, "--drive binds nothing") != 1 || strings.Count(errOut, wantHelper) != 1 {
+			t.Fatalf("cli partial-hint batch = out %q errOut %q err %v; want only %q on stderr", out, errOut, err, wantHelper)
+		}
+		return
+	}
+
+	home := t.TempDir()
+	inClaudeWindow(t, test, home, session, "CCI_TEST_BATCH_PARTIAL_HINT=1", "CLAUDE_LONG_RUNNING_DRIVE=a")
+
+	ctx := t.Context()
+	st, err := store.Open(ctx, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if b, bound, err := st.Binding(ctx, store.PeerKey{Session: session}); err != nil || !bound || b.Drive != "a" || b.Lane != "worker" {
+		t.Fatalf("binding after partial-hint batch = %+v, %v, %v; want worker@a", b, bound, err)
+	}
+	aRecs, err := st.Query(ctx, store.Filter{Drive: "a", Lanes: []string{"worker"}})
+	if err != nil || len(aRecs) != 2 || aRecs[0].Text != "explicit a" || aRecs[1].Text != "implicit a" {
+		t.Fatalf("drive a worker records = %+v, %v; want explicit a and implicit a", aRecs, err)
+	}
+	bRecs, err := st.Query(ctx, store.Filter{Drive: "b", Lanes: []string{"helper"}})
+	if err != nil || len(bRecs) != 1 || bRecs[0].Text != "explicit b" {
+		t.Fatalf("drive b helper records = %+v, %v; want explicit b", bRecs, err)
+	}
+}
