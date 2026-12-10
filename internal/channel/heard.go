@@ -18,7 +18,6 @@ import (
 	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/hook"
 	"github.com/yasyf/cc-inbox/internal/store"
-	"github.com/yasyf/cc-inbox/internal/supervisor"
 )
 
 var (
@@ -49,7 +48,7 @@ type ledger struct {
 	asked   time.Time
 	request string
 	ended   time.Time
-	retype  *store.Registration
+	retype  *target
 	mu      sync.Mutex
 	owed    []owed
 	sent    map[string]int64
@@ -231,12 +230,12 @@ func (l *ledger) hear(ctx context.Context, line []byte) {
 }
 
 func (l *ledger) markDeaf(ctx context.Context, t tag, atRest bool) {
-	r, owe, err := deafened(ctx, l.st, l.window, t, atRest)
+	tgt, owe, err := deafened(ctx, l.st, l.window, t, atRest)
 	if err != nil {
 		slog.Warn("cci channel: tell the session's notify lanes it stopped hearing", "seq", t.seq, "err", err)
 	}
 	if owe {
-		l.retype = &r
+		l.retype = &tgt
 	}
 }
 
@@ -251,10 +250,10 @@ func (l *ledger) rest(ctx context.Context) {
 	if l.retype == nil {
 		return
 	}
-	r := *l.retype
+	tgt := *l.retype
 	l.retype = nil
-	if err := supervisor.Type(ctx, r, hook.ReconnectCommand); err != nil {
-		slog.Warn("cci channel: type the reconnect at the session's turn end", "alias", r.Alias, "err", err)
+	if err := tgt.typeLine(ctx, hook.ReconnectCommand); err != nil {
+		slog.Warn("cci channel: type the reconnect at the session's turn end", "target", tgt.name(), "err", err)
 	}
 }
 

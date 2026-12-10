@@ -188,36 +188,99 @@ func Serve(ctx context.Context, st *store.Store, window, proc store.Window, chan
 	return errors.Join(err, disconnected(context.WithoutCancel(ctx), st, window, owns))
 }
 
+type target struct {
+	reg store.Registration
+	job string
+}
+
+func (t target) registered() bool {
+	return t.reg.Alias != ""
+}
+
+func (t target) repairable() bool {
+	return t.registered() || t.job != ""
+}
+
+func (t target) where() string {
+	if t.registered() {
+		return "tmux session " + t.reg.Alias
+	}
+	return "background session " + t.job
+}
+
+func (t target) name() string {
+	if t.registered() {
+		return t.reg.Alias
+	}
+	return t.job
+}
+
+func (t target) up(ctx context.Context) (bool, error) {
+	if t.registered() {
+		return supervisor.Up(ctx, t.reg)
+	}
+	return supervisor.JobUp(ctx, t.job)
+}
+
+func (t target) typeLine(ctx context.Context, line string) error {
+	if t.registered() {
+		return supervisor.Type(ctx, t.reg, line)
+	}
+	return supervisor.TypeJob(ctx, t.job, line)
+}
+
+func (t target) deafText(lost string) string {
+	if t.registered() {
+		return fmt.Sprintf("%s, so cci types %s into %s once its turn ends, and its next channel replays from the record it last heard", lost, hook.ReconnectCommand, t.where())
+	}
+	return fmt.Sprintf("%s, so cci types %s into %s once its turn ends", lost, hook.ReconnectCommand, t.where())
+}
+
+func repairTarget(ctx context.Context, st *store.Store, sub store.Subscription, window store.Window) (target, error) {
+	r, registered, err := registration(ctx, st, sub)
+	if err != nil || registered {
+		return target{reg: r}, err
+	}
+	job, ok, err := harness.Job(ctx, window.PID)
+	if err != nil || !ok {
+		return target{}, err
+	}
+	return target{job: job}, nil
+}
+
 func disconnected(ctx context.Context, st *store.Store, window store.Window, owns func() error) error {
 	sub, ok, err := st.Subscription(ctx, window)
 	if err != nil || !ok || sub.PeerOnly() {
 		return err
 	}
-	r, registered, err := registration(ctx, st, sub)
+	t, err := repairTarget(ctx, st, sub, window)
 	if err != nil {
 		return err
 	}
 	lost := fmt.Sprintf("%s's cci channel disconnected: Claude Code closed it in window %d (session %s)", sub.Reader, window.PID, sub.Session)
 	text := lost + fmt.Sprintf(", so records to %s reach it only through its PostToolUse hook until it reconnects with %s", sub.Reader, hook.ReconnectCommand)
 	var repaired error
-	if registered {
-		if text, repaired = supervise(ctx, st, sub, r, window, owns, lost, text); text == "" {
+	if t.repairable() {
+		if text, repaired = supervise(ctx, st, sub, t, window, owns, lost, text); text == "" {
 			return repaired
 		}
 	}
-	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(r, sub.Reader), Text: text}, 0)
+	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(t.reg, sub.Reader), Text: text}, 0)
 	return errors.Join(repaired, err)
 }
 
-func supervise(ctx context.Context, st *store.Store, sub store.Subscription, r store.Registration, window store.Window, owns func() error, lost, unrepaired string) (string, error) {
+func supervise(ctx context.Context, st *store.Store, sub store.Subscription, t target, window store.Window, owns func() error, lost, unrepaired string) (string, error) {
 	if exited(window) {
-		_, err := supervisor.Launch(ctx, r)
-		return fmt.Sprintf("%s's Claude Code exited in window %d (session %s); cci session run starts it again in tmux session %s", sub.Reader, window.PID, sub.Session, r.Alias), err
+		if !t.registered() {
+			return fmt.Sprintf("%s's Claude Code exited in window %d (session %s)", sub.Reader, window.PID, sub.Session), nil
+		}
+		_, err := supervisor.Launch(ctx, t.reg)
+		return fmt.Sprintf("%s's Claude Code exited in window %d (session %s); cci session run starts it again in tmux session %s", sub.Reader, window.PID, sub.Session, t.reg.Alias), err
 	}
 	if owns() != nil {
 		return "", nil
 	}
-	up, err := supervisor.Up(ctx, r)
+	up, err := t.up(ctx)
 	if err != nil || !up {
 		return unrepaired, err
 	}
@@ -226,12 +289,15 @@ func supervise(ctx context.Context, st *store.Store, sub store.Subscription, r s
 		return "", err
 	}
 	if spent, err := reconnectsSpent(ctx, st, sub); err != nil || spent {
+		if err != nil {
+			return unrepaired, err
+		}
+		return lost + fmt.Sprintf("; cci typed no reconnect, since it types at most %d an hour into %s", reconnectsPerHour, t.where()), nil
+	}
+	if err := t.typeLine(ctx, hook.ReconnectCommand); err != nil {
 		return unrepaired, err
 	}
-	if err := supervisor.Type(ctx, r, hook.ReconnectCommand); err != nil {
-		return unrepaired, err
-	}
-	return fmt.Sprintf("%s while it runs on, so cci typed %s into tmux session %s", lost, hook.ReconnectCommand, r.Alias), nil
+	return fmt.Sprintf("%s while it runs on, so cci typed %s into %s", lost, hook.ReconnectCommand, t.where()), nil
 }
 
 func exited(w store.Window) bool {
@@ -272,31 +338,31 @@ func openDisconnect(ctx context.Context, st *store.Store, sub store.Subscription
 	return last[0].Seq, len(open) > 0, err
 }
 
-func deafened(ctx context.Context, st *store.Store, window store.Window, t tag, atRest bool) (store.Registration, bool, error) {
+func deafened(ctx context.Context, st *store.Store, window store.Window, t tag, atRest bool) (target, bool, error) {
 	sub, ok, err := st.Subscription(ctx, window)
 	if err != nil || !ok {
-		return store.Registration{}, false, err
+		return target{}, false, err
 	}
 	heard, _, err := st.Cursor(ctx, sub.Cursor, sub.Drive)
 	if err != nil {
-		return store.Registration{}, false, err
+		return target{}, false, err
 	}
 	if err := st.MoveCursors(ctx, []store.CursorMove{{Name: sub.SentCursor(), Drive: sub.Drive, Seq: heard, Exact: true}}); err != nil {
-		return store.Registration{}, false, err
+		return target{}, false, err
 	}
 	floor, _, err := st.Cursor(ctx, sub.FloorCursor(), sub.Drive)
 	if err != nil {
-		return store.Registration{}, false, err
+		return target{}, false, err
 	}
 	if err := inbox.Rewind(ctx, st, store.LaneCursor(store.PeerKey{Session: sub.Session}), sub.Drive, max(heard, floor)); err != nil || sub.PeerOnly() {
-		return store.Registration{}, false, err
+		return target{}, false, err
 	}
 	if _, open, err := openDisconnect(ctx, st, sub); err != nil || open {
-		return store.Registration{}, false, err
+		return target{}, false, err
 	}
-	r, registered, err := registration(ctx, st, sub)
+	tgt, err := repairTarget(ctx, st, sub, window)
 	if err != nil {
-		return store.Registration{}, false, err
+		return target{}, false, err
 	}
 	lost := fmt.Sprintf("%s stopped hearing its cci channel in window %d (session %s): #%d is not in its transcript after two requests that began after the channel sent it, the later one %s after", sub.Reader, window.PID, sub.Session, t.seq, deafAfter)
 	if atRest {
@@ -305,20 +371,20 @@ func deafened(ctx context.Context, st *store.Store, window store.Window, t tag, 
 	text := lost + fmt.Sprintf(", so records to %s reach it only through its PostToolUse hook until it reconnects with %s", sub.Reader, hook.ReconnectCommand)
 	owe := false
 	var checked error
-	if registered {
-		up, err := supervisor.Up(ctx, r)
+	if tgt.repairable() {
+		up, err := tgt.up(ctx)
 		spent, counted := reconnectsSpent(ctx, st, sub)
 		checked = errors.Join(err, counted)
 		switch {
 		case up && spent:
-			text = lost + fmt.Sprintf("; cci typed no reconnect, since it types at most %d an hour into tmux session %s", reconnectsPerHour, r.Alias)
+			text = lost + fmt.Sprintf("; cci typed no reconnect, since it types at most %d an hour into %s", reconnectsPerHour, tgt.where())
 		case up:
 			owe = true
-			text = fmt.Sprintf("%s, so cci types %s into tmux session %s once its turn ends, and its next channel replays from the record it last heard", lost, hook.ReconnectCommand, r.Alias)
+			text = tgt.deafText(lost)
 		}
 	}
-	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(r, sub.Reader), Text: text}, 0)
-	return r, owe && err == nil, errors.Join(checked, err)
+	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(tgt.reg, sub.Reader), Text: text}, 0)
+	return tgt, owe && err == nil, errors.Join(checked, err)
 }
 
 func reconnectsSpent(ctx context.Context, st *store.Store, sub store.Subscription) (bool, error) {

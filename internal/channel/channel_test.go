@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,6 +43,7 @@ func init() {
 func newStore(t *testing.T) (*store.Store, *testutil.Clock) {
 	t.Helper()
 	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	transcriptOf = func(_ context.Context, session string) (string, error) {
 		path := filepath.Join(dir, session+".jsonl")
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the path is under the test's temp dir.
@@ -541,7 +543,7 @@ func TestTheHookSkipsWhatTheChannelSentBeforeTheTranscriptShowsItUntilTheChannel
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := deafened(ctx, st, window, tag{kind: string(kinds.Ask), seq: sent.Seq}); err != nil {
+	if _, _, err := deafened(ctx, st, window, tag{kind: string(kinds.Ask), seq: sent.Seq}, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := hookReads(); !strings.Contains(got, sent.Text) {
@@ -1999,4 +2001,269 @@ func TestAPeerMailChannelCarriesPeerRecordsFromEveryDriveAndALaneSubscriptionRep
 		}
 	}
 	arrives(testutil.Post(t, st, store.Record{Drive: "d", Lane: "desk", Kind: kinds.Go, Text: "go for api", To: []string{"api"}}))
+}
+
+func liveWindow(t *testing.T) store.Window {
+	t.Helper()
+	p, err := process.NewProcess(int32(os.Getpid())) //nolint:gosec // G115: OS pids fit in int32.
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := p.CreateTime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.Window{PID: os.Getpid(), Started: created}
+}
+
+func fakeClaude(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := fmt.Sprintf("#!/bin/sh\nprintf 'prompt> \\n'\nIFS= read -r line\nprintf '%%s|%%s\\n' \"$*\" \"$line\" >> %q\n", calls)
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return calls
+}
+
+func claudeCalls(t *testing.T, calls string) string {
+	t.Helper()
+	got, err := os.ReadFile(calls) //nolint:gosec // G304: the fake claude's log under the test's temp dir.
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
+}
+
+func backgroundSession(t *testing.T, st *store.Store, w store.Window, session, job, reader string) store.Subscription {
+	t.Helper()
+	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	sessionsDir := filepath.Join(configDir, "sessions")
+	jobDir := filepath.Join(configDir, "jobs", job)
+	for _, dir := range []string{sessionsDir, jobDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"jobId":%q,"kind":"bg"}`, w.PID, session, job)
+	if err := os.WriteFile(filepath.Join(sessionsDir, fmt.Sprintf("%d.json", w.PID)), []byte(entry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobDir, "state.json"), []byte(`{"state":"done"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := store.Subscription{Session: session, Window: w, Drive: "d", Reader: reader, Cursor: "channel-" + session}
+	if _, err := st.Subscribe(context.Background(), sub); err != nil {
+		t.Fatal(err)
+	}
+	return sub
+}
+
+func TestABackgroundSessionStillRunningHasItsReconnectTyped(t *testing.T) {
+	defer func(settle time.Duration) { exitSettle = settle }(exitSettle)
+	exitSettle = 20 * time.Millisecond
+	st, _ := newStore(t)
+	calls := fakeClaude(t)
+	live := liveWindow(t)
+	backgroundSession(t, st, live, "s1", "372616f1", "proof-rc")
+	s := start(t, st, live, proc, false)
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	s.next()
+	s.initialized()
+	s.close()
+	posted := disconnects(t, st)
+	want := fmt.Sprintf("proof-rc's cci channel disconnected: Claude Code closed it in window %d (session s1) while it runs on, so cci typed %s into background session 372616f1", live.PID, hook.ReconnectCommand)
+	if len(posted) != 1 || !slices.Equal(posted[0].To, []string{"communicator", "root"}) || posted[0].Text != want {
+		t.Fatalf("disconnects = %+v, want one to communicator and root saying %q", posted, want)
+	}
+	if got, want := claudeCalls(t, calls), "attach 372616f1|"+hook.ReconnectCommand+"\n"; got != want {
+		t.Fatalf("claude was called with %q, want %q", got, want)
+	}
+}
+
+func TestAnExitedBackgroundSessionGetsNoReconnectTyped(t *testing.T) {
+	defer func(settle time.Duration) { exitSettle = settle }(exitSettle)
+	exitSettle = 20 * time.Millisecond
+	st, _ := newStore(t)
+	calls := fakeClaude(t)
+	backgroundSession(t, st, window, "s1", "372616f1", "proof-rc")
+	s := start(t, st, window, proc, false)
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	s.next()
+	s.initialized()
+	s.close()
+	posted := disconnects(t, st)
+	want := fmt.Sprintf("proof-rc's Claude Code exited in window %d (session s1)", window.PID)
+	if len(posted) != 1 || !slices.Equal(posted[0].To, []string{"communicator", "root"}) || posted[0].Text != want {
+		t.Fatalf("disconnects = %+v, want one to communicator and root saying %q", posted, want)
+	}
+	if got := claudeCalls(t, calls); got != "" {
+		t.Fatalf("claude was called with %q for an exited window, want no call", got)
+	}
+}
+
+func TestAReplacedOrAlreadyOpenBackgroundSessionGetsNoReconnectTyped(t *testing.T) {
+	defer func(settle time.Duration) { exitSettle = settle }(exitSettle)
+	exitSettle = 20 * time.Millisecond
+	ctx := context.Background()
+	st, _ := newStore(t)
+	calls := fakeClaude(t)
+	live := liveWindow(t)
+	backgroundSession(t, st, live, "s1", "372616f1", "proof-rc")
+
+	if err := disconnected(ctx, st, live, func() error { return errors.New("replaced") }); err != nil {
+		t.Fatal(err)
+	}
+	if posted := disconnects(t, st); len(posted) != 0 {
+		t.Fatalf("disconnects for a replaced window = %+v, want none", posted)
+	}
+	if got := claudeCalls(t, calls); got != "" {
+		t.Fatalf("claude was called with %q for a replaced window, want no call", got)
+	}
+
+	testutil.Post(t, st, store.Record{Lane: "proof-rc", Kind: kinds.Disconnect, To: []string{"communicator", "root"}, Text: "already open"})
+	if err := disconnected(ctx, st, live, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if posted := disconnects(t, st); len(posted) != 1 {
+		t.Fatalf("disconnects with an open disconnect = %+v, want only the existing one", posted)
+	}
+	if got := claudeCalls(t, calls); got != "" {
+		t.Fatalf("claude was called with %q while a disconnect is already open, want no call", got)
+	}
+}
+
+func TestABackgroundSessionRespectsItsHourlyReconnectCap(t *testing.T) {
+	defer func(settle time.Duration) { exitSettle = settle }(exitSettle)
+	exitSettle = 20 * time.Millisecond
+	ctx := context.Background()
+	st, clock := newStore(t)
+	calls := fakeClaude(t)
+	live := liveWindow(t)
+	backgroundSession(t, st, live, "s1", "372616f1", "proof-rc")
+	for i := range reconnectsPerHour {
+		d := testutil.Post(t, st, store.Record{Lane: "proof-rc", Kind: kinds.Disconnect, To: []string{"communicator", "root"}, Text: fmt.Sprintf("disconnect %d", i)})
+		testutil.Post(t, st, store.Record{Lane: "proof-rc", Kind: kinds.Recovered, To: []string{"communicator", "root"}, Resolves: d.Seq, Text: fmt.Sprintf("recovered %d", i)})
+	}
+
+	if err := disconnected(ctx, st, live, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	posted := disconnects(t, st)
+	wantSuffix := fmt.Sprintf("; cci typed no reconnect, since it types at most %d an hour into background session 372616f1", reconnectsPerHour)
+	if len(posted) != reconnectsPerHour+1 || !strings.HasSuffix(posted[len(posted)-1].Text, wantSuffix) {
+		t.Fatalf("disconnects = %+v, want newest ending %q", posted, wantSuffix)
+	}
+	if got := claudeCalls(t, calls); got != "" {
+		t.Fatalf("claude was called with %q past hourly cap, want no call", got)
+	}
+	testutil.Post(t, st, store.Record{Lane: "proof-rc", Kind: kinds.Recovered, To: []string{"communicator", "root"}, Resolves: posted[len(posted)-1].Seq, Text: "resolved"})
+
+	_, owe, err := deafened(ctx, st, live, tag{kind: string(kinds.Ask), seq: 1}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted = disconnects(t, st)
+	if owe || len(posted) != reconnectsPerHour+2 || !strings.HasSuffix(posted[len(posted)-1].Text, wantSuffix) {
+		t.Fatalf("owe = %v, disconnects = %+v; want no reconnect owed and newest ending %q", owe, posted, wantSuffix)
+	}
+	if got := claudeCalls(t, calls); got != "" {
+		t.Fatalf("claude was called with %q past hourly cap, want no call", got)
+	}
+	testutil.Post(t, st, store.Record{Lane: "proof-rc", Kind: kinds.Recovered, To: []string{"communicator", "root"}, Resolves: posted[len(posted)-1].Seq, Text: "resolved"})
+
+	clock.Advance(time.Hour + time.Second)
+	if err := disconnected(ctx, st, live, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := claudeCalls(t, calls), "attach 372616f1|"+hook.ReconnectCommand+"\n"; got != want {
+		t.Fatalf("claude was called with %q once hourly window expired, want %q", got, want)
+	}
+}
+
+func TestADeafBackgroundSessionWaitsForTurnEnd(t *testing.T) {
+	ctx := context.Background()
+	st, clock := newStore(t)
+	now = clock.Now
+	t.Cleanup(func() { now = time.Now })
+	calls := fakeClaude(t)
+	live := liveWindow(t)
+	sub := backgroundSession(t, st, live, "s1", "372616f1", "proof-rc")
+	sent := startLedger(t, st, sub)
+
+	first := testutil.Post(t, st, store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"proof-rc"}, Text: "ping"})
+	<-sent
+
+	clock.Advance(deafAfter + time.Second)
+	if err := transcribe(ctx, append(toolRound(clock.Now(), false), toolRound(clock.Now(), false)...)...); err != nil {
+		t.Fatal(err)
+	}
+	posted := waitDisconnect(t, st)
+	want := fmt.Sprintf("proof-rc stopped hearing its cci channel in window %d (session s1): #%d is not in its transcript after two requests that began after the channel sent it, the later one %s after, so cci types %s into background session 372616f1 once its turn ends", live.PID, first.Seq, deafAfter, hook.ReconnectCommand)
+	if len(posted) != 1 || posted[0].Lane != "proof-rc" || !slices.Equal(posted[0].To, []string{"communicator", "root"}) || posted[0].Text != want {
+		t.Fatalf("disconnects = %+v, want one from proof-rc to communicator and root saying %q", posted, want)
+	}
+	if err := transcribe(ctx, toolRound(clock.Now(), false)...); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * interval)
+	if got := claudeCalls(t, calls); got != "" {
+		t.Fatalf("claude was called with %q while the turn is still running, want no call", got)
+	}
+
+	if err := transcribe(ctx, turnEnd(clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	typed := "attach 372616f1|" + hook.ReconnectCommand + "\n"
+	for deadline := time.Now().Add(5 * time.Second); claudeCalls(t, calls) != typed; time.Sleep(interval) {
+		clock.Advance(idle)
+		if time.Now().After(deadline) {
+			t.Fatalf("claude was called with %q after turn end, want %q", claudeCalls(t, calls), typed)
+		}
+	}
+
+	if err := transcribe(ctx, append(toolRound(clock.Now(), false), turnEnd(clock.Now()))...); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		clock.Advance(idle)
+		time.Sleep(interval)
+	}
+	if got := claudeCalls(t, calls); got != typed {
+		t.Fatalf("claude was called with %q after a second turn end, want only one reconnect %q", got, typed)
+	}
+}
+
+func TestAnIdleDeafBackgroundSessionHasItsReconnectTyped(t *testing.T) {
+	ctx := context.Background()
+	st, clock := newStore(t)
+	now = clock.Now
+	t.Cleanup(func() { now = time.Now })
+	calls := fakeClaude(t)
+	live := liveWindow(t)
+	sub := backgroundSession(t, st, live, "s1", "372616f1", "proof-rc")
+	if err := transcribe(ctx, turnEnd(clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	sent := startLedger(t, st, sub)
+	testutil.Post(t, st, store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"proof-rc"}, Text: "wake"})
+	<-sent
+
+	clock.Advance(deafAfter)
+	posted := waitDisconnect(t, st)
+	wantSuffix := fmt.Sprintf(", so cci types %s into background session 372616f1 once its turn ends", hook.ReconnectCommand)
+	if len(posted) != 1 || !slices.Equal(posted[0].To, []string{"communicator", "root"}) || !strings.HasSuffix(posted[0].Text, wantSuffix) {
+		t.Fatalf("disconnects = %+v, want one to communicator and root ending %q", posted, wantSuffix)
+	}
+	typed := "attach 372616f1|" + hook.ReconnectCommand + "\n"
+	for deadline := time.Now().Add(5 * time.Second); claudeCalls(t, calls) != typed; time.Sleep(interval) {
+		if time.Now().After(deadline) {
+			t.Fatalf("claude was called with %q for an idle deaf background session, want %q", claudeCalls(t, calls), typed)
+		}
+	}
 }
