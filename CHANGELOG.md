@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `cci post` (including `--batch` and the MCP `post` and `close` tools) never
+  binds or rebinds a session when `--drive` is named, for any lane, extending
+  the root/owner rule to every lane. Posts without `--drive` from an unbound
+  session still bind, and a session already bound to a drive is still refused
+  any other `--drive`. When an unbound windowed thread posts or closes with
+  `--drive` for a lane other than `root` or `owner`, `cci` prints a one-line
+  hint on stderr (and appends a `hint:` line to MCP `post`/`close` results)
+  naming `cci subscribe --drive <drive> --reader <lane>` for a Claude Code
+  window or `cci announce --drive <drive> --lane <lane>` for a subagent or
+  Codex window.
 - `cci post` now warns on stderr when an explicit `--to` names a lane (bare or
   `<lane>@<drive>`) that no live session reads on its drive, naming the lane,
   its drive, and when it was last seen (or `never seen`), while still storing

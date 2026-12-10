@@ -31,7 +31,8 @@ with `--strict-mcp-config` and have no server by design: the CLI is their route.
   Returns the new seqs, followed by one `warning:` line per unread addressed
   lane when no live session (or live daemon declaring `reads:<lane>@<drive>`)
   reads it on its drive (a lane whose newest post on that drive came from
-  another node is not reported).
+  another node is not reported), and a `hint:` line when an unbound windowed
+  thread passes `drive` for a lane other than `root` or `owner`.
 - `read`: `seqs` each once, line then the rest of the body, within `budget`.
 - `inbox`: records new since your last inbox call; addressed ones whole,
   subscribed broadcasts cut to 160 characters.
@@ -41,7 +42,8 @@ with `--strict-mcp-config` and have no server by design: the CLI is their route.
 - `close`: one record closing every seq in `seqs`, addressed to their writers,
   as `<lane>@<drive>` for a writer on another drive; appends a `warning:` line
   per unread addressed lane when no live session reads it (except a lane whose
-  newest post on that drive came from another node).
+  newest post on that drive came from another node), and a `hint:` line when an
+  unbound windowed thread passes `drive` for a lane other than `root` or `owner`.
 - `who`: the live sessions on the session's drive, or on `drive`.
 - `digest`: as the command.
 
