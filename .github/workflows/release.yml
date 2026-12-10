@@ -130,6 +130,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${GITHUB_REF_NAME}" "$RUNNER_TEMP/cci.binrun" --repo "${GITHUB_REPOSITORY}" --clobber
       - name: Plugin manifest version equals the pinned binrun descriptor
+        id: agreement
         env:
           LANDED_SHA: ${{ steps.commit.outputs.sha }}
         run: |
@@ -138,6 +139,7 @@ jobs:
           echo "manifest=$manifest pinned=$pinned"
           test "$manifest" = "$pinned"
       - name: Publish the plugin tree with its checksum, which a Sprite's plugin pin installs
+        if: ${{ !cancelled() && steps.agreement.outcome != 'skipped' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LANDED_SHA: ${{ steps.commit.outputs.sha }}
