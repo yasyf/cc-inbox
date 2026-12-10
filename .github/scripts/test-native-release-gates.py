@@ -91,7 +91,7 @@ class NativeReleaseGateTest(unittest.TestCase):
 
     def test_exact_commit_profile_and_cancellation(self):
         self.assertEqual(self.ci["permissions"], {"contents": "read"})
-        self.assertEqual(self.ci["concurrency"]["group"], "${{ github.workflow }}-${{ inputs.commit || github.ref }}")
+        self.assertEqual(self.ci["concurrency"]["group"], "${{ github.workflow }}-${{ inputs.commit || github.event.pull_request.number || github.ref }}")
         self.assertEqual(self.ci["concurrency"]["cancel-in-progress"], EXPECTED_CANCEL)
         self.assertNotIn("schedule", self.ci["true"])
         for job in self.ci["jobs"].values():

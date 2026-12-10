@@ -3,6 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
   workflow_call:
@@ -19,7 +20,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.commit || github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.commit || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ inputs.commit == '' }}
 
 permissions:
@@ -55,7 +56,7 @@ jobs:
 
   test:
     needs: gate
-    if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -84,7 +85,7 @@ jobs:
 
   checks:
     needs: gate
-    if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
