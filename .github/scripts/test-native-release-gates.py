@@ -45,10 +45,19 @@ class NativeReleaseGateTest(unittest.TestCase):
         self.assertEqual(guides["with"], {"commit": "${{ needs.descriptor.outputs.commit }}", "parallel_commits": True})
         for key in ["if", "continue-on-error", "concurrency", "steps"]:
             self.assertNotIn(key, guides)
-        agreement = jobs["descriptor-agreement"]
-        self.assertEqual(agreement["needs"], "descriptor")
-        self.assertEqual(agreement["steps"][0]["with"], {"ref": "${{ needs.descriptor.outputs.commit }}"})
-        self.assertIn('test "$manifest" = "$pinned"', agreement["steps"][1]["run"])
+        self.assertNotIn("descriptor-agreement", jobs)
+        self.assertNotIn("plugin-archive", jobs)
+        steps = descriptor["steps"]
+        upload_index = next(i for i, step in enumerate(steps) if step.get("name") == "Upload descriptor to release")
+        agreement_index, agreement = next((i, step) for i, step in enumerate(steps) if step.get("name") == "Plugin manifest version equals the pinned binrun descriptor")
+        archive_index, archive = next((i, step) for i, step in enumerate(steps) if step.get("name") == "Publish the plugin tree with its checksum, which a Sprite's plugin pin installs")
+        self.assertGreater(agreement_index, upload_index)
+        self.assertGreater(archive_index, upload_index)
+        self.assertEqual(agreement["env"]["LANDED_SHA"], "${{ steps.commit.outputs.sha }}")
+        self.assertIn('git show "${LANDED_SHA}:plugin/.claude-plugin/plugin.json"', agreement["run"])
+        self.assertIn('test "$manifest" = "$pinned"', agreement["run"])
+        self.assertEqual(archive["env"]["LANDED_SHA"], "${{ steps.commit.outputs.sha }}")
+        self.assertIn('archive --format=tar "${LANDED_SHA}:plugin"', archive["run"])
         self.assertNotIn("concurrency", self.release)
         graph = {name: ([job["needs"]] if isinstance(job.get("needs"), str) else job.get("needs", [])) for name, job in jobs.items()}
         for parents in graph.values():
@@ -59,7 +68,6 @@ class NativeReleaseGateTest(unittest.TestCase):
         jobs = self.release["jobs"]
         guides = jobs["post-release-guides"]
         self.assertFalse(any(job.get("uses") == "./.github/workflows/ci.yml" for job in jobs.values()))
-        self.assertEqual(jobs["descriptor-agreement"]["permissions"], {"contents": "read"})
         self.assertRegex(guides["uses"], r"^yasyf/cc-guides/\.github/workflows/guides\.yml@[0-9a-f]{40}$")
         self.assertEqual(guides["permissions"], {"contents": "write"})
         self.assertEqual(guides["secrets"], "inherit")

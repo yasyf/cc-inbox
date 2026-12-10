@@ -129,43 +129,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${GITHUB_REF_NAME}" "$RUNNER_TEMP/cci.binrun" --repo "${GITHUB_REPOSITORY}" --clobber
-
-  descriptor-agreement:
-    needs: descriptor
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.descriptor.outputs.commit }}
       - name: Plugin manifest version equals the pinned binrun descriptor
+        env:
+          LANDED_SHA: ${{ steps.commit.outputs.sha }}
         run: |
-          manifest="$(jq -r .version plugin/.claude-plugin/plugin.json)"
-          pinned="$(tail -n +2 plugin/bin/cci.binrun | jq -r .version.static)"
+          manifest="$(git show "${LANDED_SHA}:plugin/.claude-plugin/plugin.json" | jq -r .version)"
+          pinned="$(git show "${LANDED_SHA}:plugin/bin/cci.binrun" | tail -n +2 | jq -r .version.static)"
           echo "manifest=$manifest pinned=$pinned"
           test "$manifest" = "$pinned"
-
-  plugin-archive:
-    needs: descriptor
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.descriptor.outputs.commit }}
       - name: Publish the plugin tree with its checksum, which a Sprite's plugin pin installs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LANDED_SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           name="cc-inbox_${version}.tar.gz"
           cd "$RUNNER_TEMP"
-          git -C "$GITHUB_WORKSPACE" archive --format=tar HEAD:plugin | gzip -n > "$name"
+          git -C "$GITHUB_WORKSPACE" archive --format=tar "${LANDED_SHA}:plugin" | gzip -n > "$name"
           test "$(tar -xzOf "$name" .claude-plugin/plugin.json | jq -r .version)" = "$version"
           gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --pattern checksums.txt
           grep -v "  ${name}\$" checksums.txt > checksums.new || true
