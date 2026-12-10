@@ -38,11 +38,15 @@ var (
 	notGoRef        = regexp.MustCompile(`(?i)\([^)]*\)|\b(?:on|for|of)\s+#\d+\b`)
 )
 
-const clockLabel = `\b\d{1,2}:\d{2}(?::\d{2})? ?[AaPp][Mm]\b`
+const (
+	clockLabel     = `\b\d{1,2}:\d{2}(?::\d{2})? ?[AaPp][Mm]\b`
+	bindHintPrefix = "cci: --drive binds nothing; to hear replies to "
+)
 
 type postPlan struct {
 	write    store.Write
 	resolved []store.Record
+	hint     string
 	asJSON   bool
 }
 
@@ -404,6 +408,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 		var (
 			bind   *store.LaneBinding
 			binder string
+			hint   string
 		)
 		if binds {
 			holds, err := refuseSecondBinder(cmd.Context(), st, self, window, r.Drive, lane, at)
@@ -413,12 +418,22 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 			if holds {
 				binder = self.String()
 			}
-			bind = &store.LaneBinding{Key: self, Drive: r.Drive, Lane: lane, Started: time.UnixMilli(window.Started)}
+			if drive == "" {
+				bind = &store.LaneBinding{Key: self, Drive: r.Drive, Lane: lane, Started: time.UnixMilli(window.Started)}
+			} else if !store.RootName(lane) && lane != "owner" {
+				b, bound, err := st.Binding(cmd.Context(), self)
+				if err != nil {
+					return postPlan{}, err
+				}
+				if !bound || !b.Root && b.Lane == "" {
+					hint = bindHint(cmd.Context(), r.Drive, lane)
+				}
+			}
 		}
 		for i := range records {
 			records[i].Fields.Attrs = namedAttrs(records[i], named, binder)
 		}
-		return postPlan{write: store.Write{Bind: bind, Records: records, TTL: ttl, At: at}, resolved: resolved, asJSON: asJSON}, nil
+		return postPlan{write: store.Write{Bind: bind, Records: records, TTL: ttl, At: at}, resolved: resolved, hint: hint, asJSON: asJSON}, nil
 	}
 	cmd.RunE = untilStored(withStore(func(cmd *cobra.Command, st *store.Store, args []string) error {
 		if batch != "" {
@@ -432,7 +447,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 	}))
 	f := cmd.Flags()
 	f.StringVar(&batch, batchFlag, "", "post each record of a JSON list, from a file or - for stdin: each an object of this command's flags by name, text and to and re among them, plus body for its full text; --lane and --drive are each record's default. Every record is checked before any is stored, and the list stores in one step: each prints as one post does, while a refusal prints each refused record's position, stores none of the list, and exits 1")
-	f.StringVar(&drive, "drive", "", "drive of this one record (default: the drive bound to this session); it never moves the binding, and as root or owner it binds no thread that has none, since cci drive use or cci subscribe binds a root; a session bound to a drive is refused any other, since the record would post as a lane of that drive: reach a lane of another drive with --to <lane>@<drive>")
+	f.StringVar(&drive, "drive", "", "drive of this one record (default: the drive bound to this session); it never binds an unbound thread or moves a binding (use cci subscribe, cci announce --lane, or cci drive use to bind); a session bound to a drive is refused any other, since the record would post as a lane of that drive: reach a lane of another drive with --to <lane>@<drive>")
 	f.StringVar(&lane, "lane", "", "the writing lane (default: the lane this thread is bound to; never root, so the root passes --lane root)")
 	f.StringVar(&kind, "kind", "", "record kind: "+strings.Join(kinds.Names(), ", "))
 	f.StringVar(&text, "text", "", "the record text, also accepted as the one argument, and read from stdin when it is a bare -; {at} anywhere in it becomes the record's own Pacific time as readers print it, and a clock typed in a leading R<n> (<clock>) stamp, such as R84 (10:52 AM), is replaced with that time; a leading H:MM AM/PM label is replaced with it too, with a hint on stderr: one that opens the text followed by a colon or the lane's own name, one that follows the lane's own name, or one that follows at most four words and ends in a colon; any other time, such as a deadline that opens the text, is stored as typed; over 400 characters it spills to a file under $CCI_HOME/blobs, followed by the --path file when one is named, and the record carries its first 400 characters, cut at a word and ended with …; without either, the --path file's first line, stored as written")
@@ -601,8 +616,27 @@ func commitPosts(cmd *cobra.Command, st *store.Store, plans []postPlan) error {
 			}
 		}
 	}
+	if w.Bind == nil {
+		seen := map[string]bool{}
+		for _, p := range plans {
+			if p.hint == "" || seen[p.hint] {
+				continue
+			}
+			seen[p.hint] = true
+			if _, err := fmt.Fprintln(cmd.ErrOrStderr(), p.hint); err != nil {
+				return err
+			}
+		}
+	}
 	autoSteerPosted(cmd.Context(), st, fresh)
 	return nil
+}
+
+func bindHint(ctx context.Context, drive, lane string) string {
+	if _, _, err := thisSession(ctx); err == nil {
+		return fmt.Sprintf("%s%s run cci subscribe --drive %s --reader %s", bindHintPrefix, lane, drive, lane)
+	}
+	return fmt.Sprintf("%s%s run cci announce --drive %s --lane %s", bindHintPrefix, lane, drive, lane)
 }
 
 func autoSteerPosted(ctx context.Context, st *store.Store, records []store.Record) {
@@ -627,7 +661,7 @@ func readBatch(cmd *cobra.Command, path string) ([]byte, error) {
 	return raw, nil
 }
 
-var errNoLane = errors.New("post needs --lane: this thread is bound to no lane and was spawned with no name, and a post never defaults to root, so the root passes --lane root; after one post with --lane, later posts default to it; an answer or note to a record addressed to this session's peer: address posts as root to its writer")
+var errNoLane = errors.New("post needs --lane: this thread is bound to no lane and was spawned with no name, and a post never defaults to root, so the root passes --lane root; after one post with --lane and no --drive, later posts default to it; an answer or note to a record addressed to this session's peer: address posts as root to its writer")
 
 func threadLane(ctx context.Context, st *store.Store) (string, error) {
 	self := SelfPeer(ctx)

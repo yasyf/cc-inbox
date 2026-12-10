@@ -308,7 +308,21 @@ func posted(out, errOut string, err error) (string, bool) {
 		seqs[i] = strings.TrimPrefix(seq, "#")
 	}
 	lines := append([]string{strings.Join(seqs, " ")}, unreadWarnings(errOut)...)
+	lines = append(lines, bindHints(errOut)...)
 	return strings.Join(lines, "\n"), false
+}
+
+func bindHints(errOut string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(errOut, "\n") {
+		if !strings.HasPrefix(line, bindHintPrefix) || seen[line] {
+			continue
+		}
+		seen[line] = true
+		out = append(out, "hint: "+strings.TrimPrefix(line, "cci: "))
+	}
+	return out
 }
 
 func unreadWarnings(errOut string) []string {
