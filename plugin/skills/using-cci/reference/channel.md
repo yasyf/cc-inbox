@@ -85,6 +85,18 @@ missed as its own tag, then the rest as one `batch` tag ending in the
 delivers; its cursor stays. `cci session list` names each alias, its session,
 where it runs and its cursor, and `cci session rm <alias>` ends it.
 
+A `claude --bg` session subscribed with `cci subscribe` gets the same automatic
+channel repair without registering in tmux. When its channel disconnects while
+Claude Code keeps running, or its session stops hearing tags, cci attaches to
+the job with `claude attach <short id>` under a pseudo-terminal, waits for the
+prompt to render, types `/mcp reconnect plugin:cc-inbox:channel` and Enter, and
+detaches so the session keeps running. It follows the same rules as tmux repair:
+skipping an exited or replaced window, skipping when a `disconnect` is already
+open, typing at most three reconnects an hour, and waiting for the current turn
+to end on the deaf path. Unlike a registered session, its next channel starts
+live with a `skipped` tag if records arrived while it was down rather than
+replaying them.
+
 Every record addressed to the reader arrives, whatever its kind: no kind list
 keeps a lane from a record sent to it, and `cci watch` delivers the same. For
 `--reader root` (or `main`), `--batch-kinds` defaults to `done` in a window
