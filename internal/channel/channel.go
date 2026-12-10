@@ -52,6 +52,7 @@ const Resumed = "resumed"
 const NoTools = "no-tools"
 
 var (
+	now       = time.Now
 	idle      = 5 * time.Second
 	beatEvery = 15 * time.Second
 	interval  = time.Second
@@ -204,7 +205,7 @@ func disconnected(ctx context.Context, st *store.Store, window store.Window, own
 			return repaired
 		}
 	}
-	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(r), Text: text}, 0)
+	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(r, sub.Reader), Text: text}, 0)
 	return errors.Join(repaired, err)
 }
 
@@ -249,11 +250,17 @@ func registration(ctx context.Context, st *store.Store, sub store.Subscription) 
 	return st.Registration(ctx, sub.Alias)
 }
 
-func notified(r store.Registration) []string {
+func notified(r store.Registration, reader string) []string {
 	if len(r.Notify) > 0 {
 		return r.Notify
 	}
-	return []string{disconnectTo}
+	to := make([]string, 0, 2)
+	for _, lane := range []string{disconnectTo, "root"} {
+		if !store.SameLane(lane, reader) {
+			to = append(to, lane)
+		}
+	}
+	return to
 }
 
 func openDisconnect(ctx context.Context, st *store.Store, sub store.Subscription) (int64, bool, error) {
@@ -265,7 +272,7 @@ func openDisconnect(ctx context.Context, st *store.Store, sub store.Subscription
 	return last[0].Seq, len(open) > 0, err
 }
 
-func deafened(ctx context.Context, st *store.Store, window store.Window, t tag) (store.Registration, bool, error) {
+func deafened(ctx context.Context, st *store.Store, window store.Window, t tag, atRest bool) (store.Registration, bool, error) {
 	sub, ok, err := st.Subscription(ctx, window)
 	if err != nil || !ok {
 		return store.Registration{}, false, err
@@ -292,6 +299,9 @@ func deafened(ctx context.Context, st *store.Store, window store.Window, t tag) 
 		return store.Registration{}, false, err
 	}
 	lost := fmt.Sprintf("%s stopped hearing its cci channel in window %d (session %s): #%d is not in its transcript after two requests that began after the channel sent it, the later one %s after", sub.Reader, window.PID, sub.Session, t.seq, deafAfter)
+	if atRest {
+		lost = fmt.Sprintf("%s stopped hearing its cci channel in window %d (session %s): #%d is not in its transcript %s after the channel sent it while the session sits idle at a turn end", sub.Reader, window.PID, sub.Session, t.seq, deafAfter)
+	}
 	text := lost + fmt.Sprintf(", so records to %s reach it only through its PostToolUse hook until it reconnects with %s", sub.Reader, hook.ReconnectCommand)
 	owe := false
 	var checked error
@@ -307,7 +317,7 @@ func deafened(ctx context.Context, st *store.Store, window store.Window, t tag) 
 			text = fmt.Sprintf("%s, so cci types %s into tmux session %s once its turn ends, and its next channel replays from the record it last heard", lost, hook.ReconnectCommand, r.Alias)
 		}
 	}
-	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(r), Text: text}, 0)
+	_, _, err = st.Post(ctx, store.Record{Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Disconnect, To: notified(r, sub.Reader), Text: text}, 0)
 	return r, owe && err == nil, errors.Join(checked, err)
 }
 
@@ -330,7 +340,7 @@ func reconnected(ctx context.Context, st *store.Store, window store.Window) erro
 		return err
 	}
 	_, _, err = st.Post(ctx, store.Record{
-		Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Recovered, To: notified(r), Resolves: last,
+		Drive: sub.Drive, Lane: sub.Reader, Kind: kinds.Recovered, To: notified(r, sub.Reader), Resolves: last,
 		Text: fmt.Sprintf("%s hears its cci channel again in window %d (session %s)", sub.Reader, window.PID, sub.Session),
 	}, 0)
 	return err
