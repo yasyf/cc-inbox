@@ -36,7 +36,7 @@ cci announce --desc "sandsql replica bake" --tag release --tag sandsql
 cci announce --lane root --drive demo   # this thread is the drive's coordinator
 ```
 
-The `SessionStart` hook, `cci drive use` and a lane's first post announce
+The `SessionStart` hook, `cci drive use` and a lane's first post without `--drive` announce
 automatically. The role comes from the binding: `root`, `lane`, or
 `session`; a role, description or tag set by hand stays until the next
 explicit `cci announce` names a new one (passing `--tag` replaces the previous

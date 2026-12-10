@@ -87,7 +87,7 @@ func TestAnLrVerbPostsAsItsOwnLaneAndBindsTheSessionThatRanItOnlyToThatSessionsL
 	t.Setenv("CCI_HOME", home)
 	verb := func(lane, id string, extra ...string) {
 		t.Helper()
-		if out := inWindow(t, "TestAnLrVerbPostsAsItsOwnLaneAndBindsTheSessionThatRanItOnlyToThatSessionsLane", home, id, append([]string{"CCI_TEST_EMBEDDED=" + lane}, extra...)...); !strings.Contains(out, "err=<nil>") {
+		if out := inWindow(t, "TestAnLrVerbPostsAsItsOwnLaneAndBindsTheSessionThatRanItOnlyToThatSessionsLane", home, id, append([]string{"CCI_TEST_EMBEDDED=" + lane, "CLAUDE_LONG_RUNNING_DRIVE=d"}, extra...)...); !strings.Contains(out, "err=<nil>") {
 			t.Fatalf("a verb posting as %s = %s", lane, out)
 		}
 	}
@@ -128,7 +128,7 @@ func inWindow(t *testing.T, test, home, id string, env ...string) string {
 
 func TestAPostUnderTheAliasItsSessionHoldsGoesOutAsThatSessionsLane(t *testing.T) {
 	if lane := os.Getenv("CCI_TEST_ALIAS"); lane != "" {
-		out, err := run(t, "post", "--drive", "d", "--lane", lane, "--kind", "state", "--text", "working", "--json")
+		out, err := run(t, "post", "--lane", lane, "--kind", "state", "--text", "working", "--json")
 		fmt.Printf("out=%s err=%v\n", strings.TrimSpace(out), err)
 		return
 	}
@@ -147,7 +147,7 @@ func TestAPostUnderTheAliasItsSessionHoldsGoesOutAsThatSessionsLane(t *testing.T
 	}
 	post := func(lane, id string) string {
 		t.Helper()
-		return inWindow(t, "TestAPostUnderTheAliasItsSessionHoldsGoesOutAsThatSessionsLane", home, id, "CCI_TEST_ALIAS="+lane)
+		return inWindow(t, "TestAPostUnderTheAliasItsSessionHoldsGoesOutAsThatSessionsLane", home, id, "CCI_TEST_ALIAS="+lane, "CLAUDE_LONG_RUNNING_DRIVE=d")
 	}
 	if out := post("meta-desk-3", "019a3c3e-desk"); !strings.Contains(out, "err=<nil>") {
 		t.Fatalf("the launched lane's own post = %s", out)
@@ -210,7 +210,7 @@ func embeddedPost(lane string) error {
 		return err
 	}
 	root := cli.NewRootCmd()
-	root.SetArgs([]string{"post", "--drive", "d", "--lane", lane, "--kind", "report", "--text", "one-pager for the owner"})
+	root.SetArgs([]string{"post", "--lane", lane, "--kind", "report", "--text", "one-pager for the owner"})
 	root.SetOut(io.Discard)
 	return root.ExecuteContext(embedded)
 }

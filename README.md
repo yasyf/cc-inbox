@@ -478,7 +478,9 @@ and `cci peers --mesh` shows who can still read.
 
 Use `cci --help` for the command list and `cci post --help` for posting options.
 Commands that select a drive accept `--drive` or use the current session binding.
-`--drive` applies to that one call; only `cci drive use` moves the binding.
+`--drive` applies to that one call, never binds an unbound thread, and never
+moves an existing binding; `cci drive use`, `cci subscribe`, `cci session register`,
+and `cci announce --lane` bind or move it.
 
 | Command | Behavior |
 | --- | --- |
@@ -503,7 +505,7 @@ Commands that select a drive accept `--drive` or use the current session binding
 | `cci cursor show <name>` | Print the seq a named cursor stands at without moving it; refuses when the cursor was never set. |
 | `cci drive use` | Bind the current Claude Code session, or the Codex session named by `CODEX_THREAD_ID` when `CLAUDE_CODE_SESSION_ID` is unset, and reset its cursor to the drive's latest record in one transaction. `--root` enables owner-prompt capture. |
 | `cci drive ls` | List drives by their most recent activity. |
-| `cci announce` | Register this session in the machine-wide peer registry with its role, worktree, branch, `origin` slug, description and tags. The `SessionStart` hook and `drive use` call it with an inferred role. `--lane <lane>` binds the thread to that lane over any lane its posts gave it, so its hooks deliver and block for that lane alone. |
+| `cci announce` | Register this session in the machine-wide peer registry with its role, worktree, branch, `origin` slug, description and tags. The `SessionStart` hook and `drive use` call it with an inferred role. `--lane <lane>` binds the thread to that lane over any lane a post without `--drive` gave it, so its hooks deliver and block for that lane alone. |
 | `cci me` | Print this session's registry line, ending with the `uds:` address `SendMessage` accepts. |
 | `cci node` | Print this machine's node id, key fingerprint, and Secure Enclave endorsement; `--json` adds the public key. `cci node endorse` signs the node key with the authkit Secure Enclave key, one Touch ID tap. |
 | `cci who` | List live peer sessions, joined with the Claude Code session registry under `~/.claude/sessions`. Subagents and teammates list as their own peers, and sessions replicated from other nodes list too, live while seen in the last 15 minutes and addressed as `peer:<node>/<session>`. Narrow with `--session <id or prefix>`, `--agent <id or name>`, `--origin <node prefix>`, where `-` selects this machine, `--name`, `--role`, `--drive`, `--lane`, `--tag`, `--repo`, `--worktree`, `--branch`, or `-q`, or by claim with `--pr`, `--build`, `--ref <kind>:<key>` and `--rel`; a match by claim lists the claims that selected it. Unnarrowed, or narrowed by `--drive` alone, it folds subagents and workflow agents that hold no lane, and sessions idle over an hour, into one closing `+N more` count line. `--all` includes ended sessions and lists every row; `--json` emits one object per peer. |
@@ -854,10 +856,18 @@ Each entry invokes the plugin's `bin/cci`;
 | `Stop` | `POST /v1/hook/stop` on the daemon | In a lane session, when a record the lane owes has gone unanswered for ten minutes, block the stop once with a reason naming the newest such record, its lane and age, and `cci post --resolves <seq>`. Each record blocks one stop; the next stop passes. The thread's first stop only records the head, so records posted before it never block. |
 | `UserPromptSubmit` | `cci hook prompt` | Refresh the session's `seen_at` in the peer registry. In a session bound with `--root`, record ordinary user prompts as `owner` records with source `hook:root`. Lanes receive them as broadcasts; `--reader root` and `--reader main` never get them back. Long prompts get a blob ref; slash commands and prompts starting with `<` are skipped. |
 
-A session becomes a lane session the first time `cci post --lane <lane>` runs
-inside it, unless `cci drive use --root` bound it as the root. Its delivery
-cursor, `lane-<session>`, starts at the Claude Code window's start, so records
-addressed to the lane before its first post still arrive. Other reads never
+A session becomes a lane session through `cci subscribe --drive <drive> --reader <lane>`,
+`cci session register`, `cci announce --drive <drive> --lane <lane>`, `cci me`
+(for a named subagent), or its first `cci post --lane <lane>` without `--drive`
+(when `cci drive use`, an owner thread, or `CLAUDE_LONG_RUNNING_DRIVE` supplies
+the drive), unless `cci drive use --root` bound it as the root. A post or close
+that names `--drive` never binds or rebinds a session, whatever its lane; when
+an unbound windowed thread posts or closes with `--drive` for a lane other than
+`root` or `owner`, `cci` prints a one-line hint naming the command that binds it
+(`cci subscribe` in a Claude Code window, `cci announce --drive --lane` in a
+subagent or Codex window). Once bound, the session's delivery cursor,
+`lane-<session>`, starts at the Claude Code window's start, so records
+addressed to the lane before it bound still arrive. Other reads never
 move it. Delivery is at-least-once: parallel tool calls can deliver one record
 twice.
 

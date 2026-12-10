@@ -2,19 +2,20 @@
 
 ## Bind a session to a drive
 
-Use the task's drive and lane names. Pass `--drive` or bind the current Claude
-Code session. Keep its existing `CLAUDE_CODE_SESSION_ID`; subagents share their
-parent's value and add `CCI_AGENT_ID` to it, so each subagent or teammate binds,
-claims and reads as its own thread. A Codex lane has no `CLAUDE_CODE_SESSION_ID`;
-its `CODEX_THREAD_ID` is the session, so `cci drive use` binds it and later
-`post`, `tail` and `watch` calls resolve the drive without `--drive`. A
-session another session starts to post for it, such as a drive handler's own
-`claude --bg` session, carries `CCI_PARENT_SESSION` set to the starting
-session's id: its posts bind no lane, so it posts as the lanes its parent holds
-without being refused as their second binder. Each `cci drive use` sets the session's cursor to the selected
-drive's latest record, including when rebinding the same drive. An empty drive
-starts at sequence 0. A root binding also enables owner-prompt capture through
-the plugin:
+Use the task's drive and lane names. Pass `--drive` for a one-off call (it binds
+nothing) or bind the current Claude Code session. Keep its existing
+`CLAUDE_CODE_SESSION_ID`; subagents share their parent's value and add
+`CCI_AGENT_ID` to it, so each subagent or teammate binds, claims and reads as
+its own thread. A Codex lane has no `CLAUDE_CODE_SESSION_ID`; its
+`CODEX_THREAD_ID` is the session, so `cci drive use` or `cci announce --drive
+<drive> --lane <lane>` binds it and later `post`, `tail` and `watch` calls
+resolve the drive without `--drive`. A session another session starts to post
+for it, such as a drive handler's own `claude --bg` session, carries
+`CCI_PARENT_SESSION` set to the starting session's id: its posts bind no lane,
+so it posts as the lanes its parent holds without being refused as their second
+binder. Each `cci drive use` sets the session's cursor to the selected drive's
+latest record, including when rebinding the same drive. An empty drive starts at
+sequence 0. A root binding also enables owner-prompt capture through the plugin:
 
 ```bash
 cci drive use release-demo --root
@@ -50,11 +51,14 @@ lane is replaced, record it once with
 a later `--to <old>` is refused naming `<new>`, `cci who` marks `<old>`
 stood down, and `cci who --successor-of <old> --json` names who stands in.
 A stand-down stands down its first `--to` lane only; the lanes it copies stay live.
-A thread cannot bind a lane another live thread holds until that lane stands
-down: its `cci post` is refused and root hears a `defect`. A numbered successor
-binding beside its live predecessor binds, and cci stands the predecessor down
-for it at once, as lane `registry`, so mail to either name reaches the successor;
-the predecessor posts its handoff and stops.
+A thread cannot post or bind as a lane another live thread holds until that lane
+stands down: its `cci post` is refused and root hears a `defect`. Because
+`--drive` posts never bind, two unbound local threads posting the same lane with
+`--drive` are not refused locally, while cross-node refusal through `binder`
+still applies. A numbered successor binding beside its live predecessor binds,
+and cci stands the predecessor down for it at once, as lane `registry`, so mail
+to either name reaches the successor; the predecessor posts its handoff and
+stops.
 
 ## Address a numbered lane by its stem
 
@@ -80,34 +84,46 @@ too.
 
 ## A lane's binding and mail
 
-A lane needs no reader setup: its first `cci post --lane <lane>` binds the
-session, and later posts keep that drive and default `--lane` to that lane.
-A subagent or teammate spawned with a name is that lane already: `cci me`
-binds it, and its posts default `--lane` to the name. Records posted to a
+A session binds to a lane through `cci subscribe --drive <drive> --reader <lane>`,
+`cci session register`, `cci announce --drive <drive> --lane <lane>`, `cci me`
+(for a named subagent or teammate, which defaults `--lane` to its name), or its
+first `cci post --lane <lane>` without `--drive` (when `cci drive use`, an owner
+thread, or `CLAUDE_LONG_RUNNING_DRIVE` supplies the drive). Once bound, later
+posts keep that drive and default `--lane` to that lane. Records posted to a
 lane before any thread bound it arrive on the first binding. A record stamped
 before the lane started that `cci relay seed` applies after it bound stays out
 of its mail and its open asks, while `cci relay sync` and the relay stream
-always deliver; `cci tail --to <lane>` still reads it. `--drive` on a
-post or cursor applies to that one call. A post never rebinds a bound thread;
-only an explicit binding moves it: `cci drive use`, `cci announce --lane
-<lane>`, or `cci subscribe --reader <lane>`, which binds the window's root
-thread to its reader, and a session a `/clear` starts in that window takes the
-same lane. The explicit lane wins over the one a first post or a name gave the
+always deliver; `cci tail --to <lane>` still reads it.
+
+`--drive` on a post, close, `--batch`, or cursor applies to that one call and
+never binds or rebinds a session, for any lane. When an unbound windowed thread
+posts or closes with `--drive <drive> --lane <lane>` for a lane other than
+`root` or `owner`, cci prints a one-line hint on stderr (and appends a `hint:`
+line to MCP `post` and `close` results) naming the command that binds this
+caller: `cci subscribe --drive <drive> --reader <lane>` in a Claude Code window,
+or `cci announce --drive <drive> --lane <lane>` in a subagent or Codex window. A
+session already bound to a drive is still refused any other `--drive`; reach a
+lane in another drive with `--to <lane>@<drive>`.
+
+A post never rebinds a bound thread; only an explicit binding moves it:
+`cci drive use`, `cci announce --lane <lane>`, `cci session register`, or
+`cci subscribe --reader <lane>`, which binds the window's root thread to its
+reader, and a session a `/clear` starts in that window takes the same lane. The
+explicit lane wins over the one a post without `--drive` or a name gave the
 thread, so a bridge window that once posted `--lane root` and subscribes as
 `--reader owner-relay` hears and owes only owner-relay's records. Claiming a
 lane another live thread holds and never stood down is refused, as a second
-binder's post is. A post never defaults to `root`: the root passes `--lane root`, and
-an unnamed thread bound to no lane is refused. A post or close as `root` or
-`owner` with `--drive`, from a thread bound to nothing, is one-off and binds
-nothing; `cci drive use` or `cci subscribe` is how a root binds. From
-then every record addressed to the lane arrives as hook context after the
-next tool call, including records posted since the window started. A
-`head`, `review`, `state`, `claim` or `matrix` record arrives only
-when the lane is its first addressee; read the ones it is copied on with
-`cci tail --reader <lane>`, which also moves the hook past what it printed. The open asks the lane owes lead that
-context once each: an ask the hook has not printed before brings one line
-counting the new ones and naming `cci tail --open`, which prints every one,
-newest first at any age; `--kind ask` narrows it and `--to <lane>` reads another lane's. The
-first delivery after a session
-start or compaction lists them in full. A `stopped`, `hold`, or `owner` record
-addressed to you lands mid-task; act on it before your next edit.
+binder's post is. A post never defaults to `root`: the root passes `--lane root`,
+and an unnamed thread bound to no lane is refused.
+
+Once a thread is bound to its lane, every record addressed to the lane arrives
+as hook context after the next tool call, including records posted since the
+window started. A `head`, `review`, `state`, `claim` or `matrix` record arrives
+only when the lane is its first addressee; read the ones it is copied on with
+`cci tail --reader <lane>`, which also moves the hook past what it printed. The
+open asks the lane owes lead that context once each: an ask the hook has not
+printed before brings one line counting the new ones and naming `cci tail --open`,
+which prints every one, newest first at any age; `--kind ask` narrows it and
+`--to <lane>` reads another lane's. The first delivery after a session start or
+compaction lists them in full. A `stopped`, `hold`, or `owner` record addressed
+to you lands mid-task; act on it before your next edit.
