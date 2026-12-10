@@ -191,7 +191,7 @@ jobs:
               emit_all("no passing ancestor in last 10 first-parent commits")
               raise SystemExit(0)
 
-          diff = run(["git", "diff", "--name-only", "-z", f"{ancestor}..HEAD"], cwd="src")
+          diff = run(["git", "diff", "--name-only", "--no-renames", "-z", f"{ancestor}..HEAD"], cwd="src")
           if diff.returncode != 0:
               emit_all("git diff failed")
               raise SystemExit(0)
