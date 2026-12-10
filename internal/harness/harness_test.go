@@ -161,3 +161,57 @@ func TestJobFlagsReadsRespawnFlagsFromConfigDir(t *testing.T) {
 		t.Fatal("JobFlags() for a missing job state succeeded")
 	}
 }
+
+func TestJobIdentifiesBackgroundJobs(t *testing.T) {
+	configDir := t.TempDir()
+	sessionsDir := filepath.Join(configDir, "sessions")
+	for _, dir := range []string{
+		sessionsDir,
+		filepath.Join(configDir, "jobs", "372616f1"),
+		filepath.Join(configDir, "jobs", "abcd1234"),
+		filepath.Join(configDir, "jobs", "99998888"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, sessionsDir, "1001.json", `{"pid":1001,"sessionId":"deadbeef-0000-0000-0000-000000000000","jobId":"372616f1","kind":"bg"}`)
+	write(t, filepath.Join(configDir, "jobs", "372616f1"), "state.json", `{"state":"done"}`)
+	write(t, sessionsDir, "1002.json", `{"pid":1002,"sessionId":"abcd1234-5678-0000-0000-000000000000","kind":"bg"}`)
+	write(t, filepath.Join(configDir, "jobs", "abcd1234"), "state.json", `{"state":"working"}`)
+	write(t, sessionsDir, "1003.json", `{"pid":1003,"sessionId":"99998888-0000-0000-0000-000000000000","kind":"interactive"}`)
+	write(t, filepath.Join(configDir, "jobs", "99998888"), "state.json", `{"state":"done"}`)
+	write(t, sessionsDir, "1004.json", `{"pid":1004,"sessionId":"11112222-0000-0000-0000-000000000000","kind":"bg"}`)
+
+	if dir, given := harness.ConfigDir(context.Background()); given || dir != "" {
+		t.Fatalf("ConfigDir(empty) = %q, %v; want empty, false", dir, given)
+	}
+	ctx := harness.WithConfigDir(context.Background(), configDir)
+	if dir, given := harness.ConfigDir(ctx); !given || dir != configDir {
+		t.Fatalf("ConfigDir(set) = %q, %v; want %q, true", dir, given, configDir)
+	}
+
+	tests := []struct {
+		name    string
+		pid     int
+		wantJob string
+		wantOK  bool
+	}{
+		{"bg with explicit jobId", 1001, "372616f1", true},
+		{"bg with sessionId prefix", 1002, "abcd1234", true},
+		{"interactive session", 1003, "", false},
+		{"bg without state file", 1004, "", false},
+		{"missing session file", 9999, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok, err := harness.Job(ctx, tt.pid)
+			if err != nil {
+				t.Fatalf("Job(%d) err = %v", tt.pid, err)
+			}
+			if ok != tt.wantOK || got != tt.wantJob {
+				t.Fatalf("Job(%d) = %q, %v; want %q, %v", tt.pid, got, ok, tt.wantJob, tt.wantOK)
+			}
+		})
+	}
+}
