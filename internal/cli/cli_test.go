@@ -1438,7 +1438,10 @@ func TestClaimOpenedPostsAnOpenedRecordOnTheSessionsDrive(t *testing.T) {
 
 func TestPostBindsACodexSessionsLaneSoClaimOpenedPostsUnderIt(t *testing.T) {
 	if os.Getenv("CCI_TEST_CODEX_LANE") == "1" {
-		if _, err := run(t, "post", "--drive", "release-v3", "--lane", "inc-unrun-fix-2", "--kind", "mechanism", "--text", "MECHANISM inc-unrun-fix-2: x"); err != nil {
+		if _, err := run(t, "drive", "use", "release-v3"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(t, "post", "--lane", "inc-unrun-fix-2", "--kind", "mechanism", "--text", "MECHANISM inc-unrun-fix-2: x"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := run(t, "claim", "--rel", "opened", "--pr", "40359"); err != nil {
@@ -2251,7 +2254,7 @@ func seqOf(t *testing.T, posted string) string {
 
 func TestALaneThatRegistersByPostingReadsMailSentBeforeItStarted(t *testing.T) {
 	if os.Getenv("CCI_TEST_FRESH_LANE") == "1" {
-		if _, err := run(t, "post", "--drive", "d", "--lane", "fresh-lane", "--kind", "state", "--text", "fresh-lane up"); err != nil {
+		if _, err := run(t, "post", "--lane", "fresh-lane", "--kind", "state", "--text", "fresh-lane up"); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -2274,6 +2277,7 @@ func TestALaneThatRegistersByPostingReadsMailSentBeforeItStarted(t *testing.T) {
 			lane.Env = append(lane.Env, name+"=")
 		}
 	}
+	lane.Env = append(lane.Env, "CLAUDE_LONG_RUNNING_DRIVE=d")
 	if out, err := lane.CombinedOutput(); err != nil {
 		t.Fatalf("fresh-lane session: %v\n%s", err, out)
 	}
