@@ -240,7 +240,13 @@ session stops hearing it: a tag its transcript still lacks either once Claude
 Code answered two requests built after the channel sent it (the later one three
 minutes after, since Claude Code folds each queued message into the next request
 it builds while a long tool call builds none), or three minutes after the send
-while the session sits idle at a turn end with no requests in between. The next
+while the session sits idle at a turn end with no requests in between. For a
+registered tmux session or a `claude --bg` background session whose Claude Code
+process is still running, cci repairs the channel automatically by typing
+`/mcp reconnect plugin:cc-inbox:channel` into its tmux pane or through
+`claude attach <short id>` under a pseudo-terminal and detaching, at most three
+times an hour, skipping exited or replaced windows and already-open disconnects,
+and waiting for the current turn to end when the session went deaf. The next
 tag the session hears posts `recovered`, which closes it; a daemon handing its
 channels to a new release posts neither. The cursor defaults to `channel-<session>`; give each subscription
 its own cursor. When a Monitor watched the same records, stop it after
