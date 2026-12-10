@@ -3,12 +3,17 @@ name: Weekly
 # The slow, scale and cost tests CI skips on every pull request (.github/weekly-tests.txt),
 # the env-gated diagnostics of the current head, and the macOS suite. The Linux
 # job runs every Monday and on dispatch. The macOS suite runs on the first
-# Monday of each month, on dispatch, and on a pull request carrying the macos
-# label.
+# Monday of each month, on dispatch with macos=true, and on a pull request
+# carrying the macos label.
 on:
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Run the macOS suite too
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled]
@@ -170,7 +175,7 @@ jobs:
 
   macos:
     needs: month
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.month.outputs.first == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos'))) }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.macos) || needs.month.outputs.first == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos'))) }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
