@@ -4,7 +4,16 @@
 
 A session launched with `--channels plugin:cc-inbox@cc-inbox` can take its
 records as pushed `<channel source="plugin:cc-inbox:channel">` tags instead
-of a Monitor. The plugin's `channel` server, `cci channel --no-tools`, has no
+of a Monitor. `cci subscribe` checks the window's launch flags (reading
+process arguments or, for a `claude --bg` `--bg-spare` window, the job's
+`respawnFlags` under `<config dir>/jobs/<session prefix>/state.json`) and
+exits non-zero without storing a subscription when `--channels
+plugin:cc-inbox@cc-inbox` (or `--dangerously-load-development-channels`) is
+absent, telling you to launch with that flag or wait with a Monitor over
+`cci watch`. Resuming a previously subscribed session in an unchanneled window
+drops its prior subscription instead of keeping a dead one, and `cci claim
+--wake` refuses an unchanneled window the same way. The plugin's `channel`
+server, `cci channel --no-tools`, has no
 tools, so no tool call, a subagent's included, starts or replaces it; its `cci`
 server, the daemon's HTTP endpoint at `127.0.0.1:7377/mcp`, serves the tools.
 The channel runs through a `python3` launcher that names no plugin version and
@@ -41,9 +50,13 @@ window's newest channel server and leaves the older ones running, so the newest
 to start owns the window: an older one delivers nothing, moves no cursor, and
 exits. A subscribed channel that stops any other way, such as Claude Code
 closing it on a reconnect, a reload or an exit, posts a `disconnect` record
-from the reader's lane to `communicator`, and so does a channel whose session
-transcript still lacks a tag once Claude Code answered two requests built after
-it went out; the next tag the session hears posts `recovered`, closing it. Stop any Monitor that watched the same records after
+from the reader's lane to `communicator` and the drive's `root` (skipping the
+reader's own lane, or using the registration's `--notify` lanes when set). So
+does a channel whose session transcript still lacks a sent tag either once
+Claude Code answered two requests built after it went out (the later one three
+minutes after), or three minutes after the send while the session sits idle at
+a turn end with no requests in between; the next tag the session hears posts
+`recovered`, closing it. Stop any Monitor that watched the same records after
 subscribing; records in the overlap arrive twice.
 
 A long-lived session, such as a drive's coordinator, communicator or meta
@@ -65,8 +78,8 @@ the alias's subscription, and the session never runs `cci subscribe`, which
 refuses it, as `cci unsubscribe` does. When its channel disconnects while
 Claude Code runs on, or its session stops hearing it, cci types
 `/mcp reconnect plugin:cc-inbox:channel` into its tmux session once per open
-`disconnect`, and that record goes to each `--notify` lane, `communicator` by
-default. Its next channel replays from the cursor: each `owner` record it
+`disconnect`, and that record goes to each `--notify` lane, or `communicator`
+and the drive's `root` (excluding the reader's own lane) by default. Its next channel replays from the cursor: each `owner` record it
 missed as its own tag, then the rest as one `batch` tag ending in the
 `cci tail` that reads what the tag leaves out. Register the alias again to change what it
 delivers; its cursor stays. `cci session list` names each alias, its session,
@@ -98,16 +111,25 @@ drive carries that commit for a claimed pull request, as an opened or pushed
 one does with its head: `success`, `failure` and `error` arrive, and `pending`
 stays off.
 
-A build the session claims brings each `release` record on the `release` drive
-that names it, whatever its outcome: `held`, `converged`, `failed` or
-`cancelled`. `cci claim --build 19053 --rel started` and
-`--build https://buildkite.com/forge/release/builds/19053` both claim it, so a
-session that starts a release claims its build and ends its turn instead of
-watching it.
+A build or stack the session claims brings each `release` record on the
+`release` drive that names it, whatever its outcome: `held`, `converged`,
+`applied`, `failed` or `cancelled`. `cci claim --build 19053 --rel started`,
+`--build https://buildkite.com/forge/release/builds/19053`, and
+`cci claim --ref stack:<project>/<env> --wake` (or `--stack <project>/<env>
+--wake`) all route matching `release` records to the session's channel, so a
+lane waiting on a release or one stack applying claims it and ends its turn
+instead of polling.
+
+`release` records with outcome `applied` reach a channel subscription only
+through a stack or build claim or explicit addressing, never as a
+`--kind release` or `--follow release=release` broadcast, so per-stack
+applies do not wake every release subscriber. `cci tail`, `cci find` and
+`cci grep` still show them.
 
 Only the channel routes by claim, never the `PostToolUse` hook. To hear every
-record of a kind, follow its drive: `cci subscribe --follow trunk=ejected`,
-`--follow github=github` or `--follow release=release`.
+record of a kind (other than unaddressed `applied` releases), follow its drive:
+`cci subscribe --follow trunk=ejected`, `--follow github=github` or
+`--follow release=release`.
 
 `--batch-kinds report,note` holds those addressed kinds off a window until one
 tag carries them together, at most every five minutes and at once ahead of any

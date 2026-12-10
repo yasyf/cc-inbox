@@ -35,8 +35,9 @@ var (
 type claimRoute struct{ drive, kind string }
 
 const (
-	sinceFloorStep = 5 * time.Minute
-	sinceFloorsMax = 4096
+	sinceFloorStep  = 5 * time.Minute
+	sinceFloorsMax  = 4096
+	notQuietApplied = "(kind != 'release' OR COALESCE(json_extract(fields, '$.outcome'), '') != 'applied')"
 )
 
 type Filter struct {
@@ -45,6 +46,7 @@ type Filter struct {
 	ClaimedBy      string
 	claimed        []string
 	claimedBuilds  []string
+	claimedStacks  []string
 	commitPRs      bool
 	Origin         string
 	Peer           string
@@ -54,6 +56,7 @@ type Filter struct {
 	ToKinds        []kinds.Kind
 	TopicKinds     []kinds.Kind
 	FirstOnly      []kinds.Kind
+	QuietApplied   bool
 	RepeatWindow   time.Duration
 	Lanes          []string
 	LaneAliases    bool
@@ -115,6 +118,9 @@ func (f Filter) where(self string, now time.Time) (string, []any) {
 		names := f.addressees(f.For)
 		in := "(" + placeholders(len(names)) + ")"
 		broadcast := append([]string{"(recipients = '[]' OR EXISTS (SELECT 1 FROM json_each(recipients) WHERE value = 'all'))", "lane NOT IN " + in, "source NOT IN " + in}, selectors...)
+		if f.QuietApplied {
+			broadcast = append(broadcast, notQuietApplied)
+		}
 		addressed, kindParams := f.addressedKinds(addressedTo(in))
 		held, heldParams := f.heldTopics(in, names)
 		scoped = append(scoped, "("+addressed+" OR ("+strings.Join(broadcast, " AND ")+")"+held+")")
@@ -170,7 +176,11 @@ func (f Filter) where(self string, now time.Time) (string, []any) {
 		params = append(params, kindParams...)
 	}
 	for _, follow := range f.Follow {
-		branches = append(branches, "(drive = ? AND kind IN ("+placeholders(len(follow.Kinds))+") AND (recipients = '[]' OR EXISTS (SELECT 1 FROM json_each(recipients) WHERE value = 'all')))")
+		clause := "(drive = ? AND kind IN (" + placeholders(len(follow.Kinds)) + ") AND (recipients = '[]' OR EXISTS (SELECT 1 FROM json_each(recipients) WHERE value = 'all'))"
+		if f.QuietApplied {
+			clause += " AND " + notQuietApplied
+		}
+		branches = append(branches, clause+")")
 		params = append(append(params, follow.Drive), kindArgs(follow.Kinds)...)
 	}
 	if f.ClaimedBy != "" {
@@ -183,7 +193,8 @@ func (f Filter) where(self string, now time.Time) (string, []any) {
 			github = "(" + named + " OR EXISTS (SELECT 1 FROM record_commit_prs cp, claims WHERE cp.drive = records.drive AND cp.commit_sha = json_extract(records.fields, '$.commit') AND " + claimed("cp.pr") + "))"
 		}
 		build := "EXISTS (SELECT 1 FROM claims, json_each(records.refs, '$.builds') b WHERE claims.session = ? AND claims.kind = 'build' AND (claims.key = CAST(b.value AS TEXT) OR substr(CAST(b.value AS TEXT), -length(claims.key) - 8) = '/builds/' || claims.key))"
-		branches = append(branches, "((drive = ? AND kind = ? AND "+named+") OR (drive = ? AND kind = ? AND json_extract(fields, '$.outcome') = 'merged' AND "+named+") OR (drive = ? AND kind = ? AND COALESCE(json_extract(fields, '$.outcome'), '') NOT IN ("+placeholders(len(quietOutcomes))+") AND "+github+") OR (drive = ? AND kind = ? AND "+build+"))")
+		stack := "EXISTS (SELECT 1 FROM claims, json_each(records.refs, '$.stacks') s WHERE claims.session = ? AND claims.kind = 'stack' AND claims.key = CAST(s.value AS TEXT))"
+		branches = append(branches, "((drive = ? AND kind = ? AND "+named+") OR (drive = ? AND kind = ? AND json_extract(fields, '$.outcome') = 'merged' AND "+named+") OR (drive = ? AND kind = ? AND COALESCE(json_extract(fields, '$.outcome'), '') NOT IN ("+placeholders(len(quietOutcomes))+") AND "+github+") OR (drive = ? AND kind = ? AND ("+build+" OR "+stack+")))")
 		params = append(params, ejectedRoute.drive, ejectedRoute.kind, f.ClaimedBy, mergedRoute.drive, mergedRoute.kind, f.ClaimedBy, githubRoute.drive, githubRoute.kind)
 		for _, outcome := range quietOutcomes {
 			params = append(params, outcome)
@@ -192,7 +203,7 @@ func (f Filter) where(self string, now time.Time) (string, []any) {
 		if f.commitPRs {
 			params = append(params, f.ClaimedBy)
 		}
-		params = append(params, releaseRoute.drive, releaseRoute.kind, f.ClaimedBy)
+		params = append(params, releaseRoute.drive, releaseRoute.kind, f.ClaimedBy, f.ClaimedBy)
 	}
 	clauses := []string{"(" + strings.Join(branches, " OR ") + ")"}
 	if f.Origin != "" {
@@ -386,8 +397,11 @@ func (f Filter) heldTopics(in string, names []any) (string, []any) {
 	if len(f.TopicKinds) == 0 {
 		return "", nil
 	}
-	clause := " OR (kind IN (" + placeholders(len(f.TopicKinds)) + ") AND topic != '' AND lane NOT IN " + in +
-		" AND EXISTS (SELECT 1 FROM records held WHERE held.drive = records.drive AND held.topic = records.topic AND EXISTS (SELECT 1 FROM json_each(held.recipients) WHERE value IN " + in + ")))"
+	clause := " OR (kind IN (" + placeholders(len(f.TopicKinds)) + ") AND topic != '' AND lane NOT IN " + in
+	if f.QuietApplied {
+		clause += " AND " + notQuietApplied
+	}
+	clause += " AND EXISTS (SELECT 1 FROM records held WHERE held.drive = records.drive AND held.topic = records.topic AND EXISTS (SELECT 1 FROM json_each(held.recipients) WHERE value IN " + in + ")))"
 	return clause, slices.Concat(kindArgs(f.TopicKinds), names, names)
 }
 

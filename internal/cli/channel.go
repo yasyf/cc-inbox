@@ -15,6 +15,7 @@ import (
 	mcp "github.com/yasyf/cc-interact/channel"
 
 	"github.com/yasyf/cc-inbox/internal/channel"
+	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/store"
 	"github.com/yasyf/cc-inbox/internal/version"
@@ -144,7 +145,10 @@ subscription.`,
 			if err := refuseRegistered(ctx, st, session); err != nil {
 				return err
 			}
-			sub, err := flags.subscription(ctx, st, session, window, channelsOn(window.PID), "channel-"+session)
+			if !channelsOn(ctx, window.PID) {
+				return fmt.Errorf("window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake this session; start Claude Code with --channels plugin:cc-inbox@cc-inbox to subscribe, or wait with a Monitor over `cci watch`", window.PID)
+			}
+			sub, err := flags.subscription(ctx, st, session, window, true, "channel-"+session)
 			if err != nil {
 				return err
 			}
@@ -158,7 +162,7 @@ subscription.`,
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "window %d (session %s) subscribed: %s, cursor %s at #%d; records arrive as <channel source=%q> tags when this session was launched with --channels plugin:cc-inbox@cc-inbox\n",
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "window %d (session %s) subscribed: %s, cursor %s at #%d; records arrive as <channel source=%q> tags\n",
 				window.PID, session, describe(sub), sub.Cursor, from, channel.Source)
 			return err
 		}),
@@ -214,7 +218,7 @@ func newChannelCmd() *cobra.Command {
 			if noTools {
 				tools = nil
 			}
-			return channel.Serve(cmd.Context(), st, window, proc, channelsOn(window.PID), resumed, cmd.InOrStdin(), cmd.OutOrStdout(), tools...)
+			return channel.Serve(cmd.Context(), st, window, proc, channelsOn(cmd.Context(), window.PID), resumed, cmd.InOrStdin(), cmd.OutOrStdout(), tools...)
 		}),
 	}
 	cmd.Flags().BoolVar(&resumed, channel.Resumed, false, "stream at once: the cci this replaced already finished the MCP handshake")
@@ -277,7 +281,7 @@ func windowOf(pid int) (store.Window, error) {
 	return store.Window{PID: pid, Started: started}, nil
 }
 
-func channelsOn(pid int) bool {
+func channelsOn(ctx context.Context, pid int) bool {
 	p, err := process.NewProcess(int32(pid)) //nolint:gosec // G115: OS pids fit in int32.
 	if err != nil {
 		slog.Warn("cci channel: read claude's arguments", "pid", pid, "err", err)
@@ -288,7 +292,28 @@ func channelsOn(pid int) bool {
 		slog.Warn("cci channel: read claude's arguments", "pid", pid, "err", err)
 		return false
 	}
-	return slices.Contains(channelArgs(args), "plugin:cc-inbox@")
+	return hasChannel(ctx, pid, args)
+}
+
+func hasChannel(ctx context.Context, pid int, args []string) bool {
+	if slices.Contains(channelArgs(args), "plugin:cc-inbox@") {
+		return true
+	}
+	if !isBgSpare(args) {
+		return false
+	}
+	flags, err := harness.JobFlags(ctx, pid)
+	if err != nil {
+		slog.Warn("cci channel: read background job flags", "pid", pid, "err", err)
+		return false
+	}
+	return slices.Contains(channelArgs(flags), "plugin:cc-inbox@")
+}
+
+func isBgSpare(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--bg-spare" || strings.HasPrefix(a, "--bg-spare=")
+	})
 }
 
 func channelArgs(args []string) []string {

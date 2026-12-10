@@ -232,7 +232,7 @@ func newHookCmd() *cobra.Command {
 				}
 				recordCursorLease(cmd.Context(), st, p)
 				window, windowErr := thisWindow(cmd.Context())
-				if err := hook.SessionStart(cmd.Context(), st, p, window, windowErr == nil && channelsOn(window.PID), cmd.OutOrStdout()); err != nil {
+				if err := hook.SessionStart(cmd.Context(), st, p, window, windowErr == nil && channelsOn(cmd.Context(), window.PID), cmd.OutOrStdout()); err != nil {
 					return err
 				}
 				if err := errors.Join(windowErr, ensureNewestDaemon(cmd.Context())); err != nil {

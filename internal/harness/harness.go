@@ -89,6 +89,39 @@ func Dir(ctx context.Context) (string, error) {
 // no transcript of yet.
 var ErrNoTranscript = errors.New("no transcript")
 
+// JobFlags returns the respawnFlags of the background job running in pid,
+// reading <config dir>/sessions/<pid>.json for the session id and
+// <config dir>/jobs/<first 8 chars>/state.json for its flags.
+func JobFlags(ctx context.Context, pid int) ([]string, error) {
+	sessions, err := Dir(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(filepath.Join(sessions, fmt.Sprintf("%d.json", pid))) //nolint:gosec // G304: sessions is the registry and the filename holds only a numeric pid.
+	if err != nil {
+		return nil, fmt.Errorf("read session %d: %w", pid, err)
+	}
+	var s Session
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, fmt.Errorf("decode session %d: %w", pid, err)
+	}
+	if s.SessionID == "" {
+		return nil, fmt.Errorf("session %d has no sessionId", pid)
+	}
+	job := s.SessionID[:min(8, len(s.SessionID))]
+	raw, err = os.ReadFile(filepath.Join(filepath.Dir(sessions), "jobs", job, "state.json")) //nolint:gosec // G304: sessions is the registry and job is the 8-byte session prefix.
+	if err != nil {
+		return nil, fmt.Errorf("read job %s: %w", job, err)
+	}
+	var state struct {
+		RespawnFlags []string `json:"respawnFlags"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return nil, fmt.Errorf("decode job %s: %w", job, err)
+	}
+	return state.RespawnFlags, nil
+}
+
 // Transcript is the path of session's transcript under the config dir's
 // projects.
 func Transcript(ctx context.Context, session string) (string, error) {

@@ -333,3 +333,151 @@ func TestASessionHearsWhatHappensToThePullRequestsAndBuildsItClaims(t *testing.T
 		heard(t, f)
 	})
 }
+
+func TestAReleaseStackClaimAndQuietAppliedBroadcast(t *testing.T) {
+	st, _ := testutil.Store(t)
+	ctx := t.Context()
+	post := func(r store.Record) int64 {
+		return testutil.Post(t, st, r).Seq
+	}
+	stack := "sandsql/plat-usw2-staging"
+	otherStack := "api/plat-usw2-prod"
+	appliedStack := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: stack + " applied",
+		Refs:   store.Refs{Stacks: []string{stack}, Builds: []string{"https://buildkite.com/forge/release/builds/20001"}},
+		Fields: store.Fields{Outcome: "applied"},
+	})
+	appliedOther := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: otherStack + " applied",
+		Refs:   store.Refs{Stacks: []string{otherStack}},
+		Fields: store.Fields{Outcome: "applied"},
+	})
+	appliedToLane := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, To: []string{"watcher"}, Text: "direct applied",
+		Refs:   store.Refs{Stacks: []string{otherStack}},
+		Fields: store.Fields{Outcome: "applied"},
+	})
+	appliedToCrossDrive := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, To: []string{"follower@d"}, Text: "cross-drive applied",
+		Refs:   store.Refs{Stacks: []string{otherStack}},
+		Fields: store.Fields{Outcome: "applied"},
+	})
+	appliedToPeer := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, To: []string{store.PeerAddress("peer-sess")}, Text: "peer applied",
+		Refs:   store.Refs{Stacks: []string{otherStack}},
+		Fields: store.Fields{Outcome: "applied"},
+	})
+	convergedStack := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "converged",
+		Refs:   store.Refs{Stacks: []string{stack}},
+		Fields: store.Fields{Outcome: "converged"},
+	})
+	heldPlain := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "held",
+		Fields: store.Fields{Outcome: "held"},
+	})
+	noOutcome := post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "release note",
+	})
+	post(store.Record{
+		Drive: "other", Lane: "platy", Kind: kinds.Release, Text: "wrong drive",
+		Refs:   store.Refs{Stacks: []string{stack}},
+		Fields: store.Fields{Outcome: "applied"},
+	})
+	post(store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.State, Text: "wrong kind",
+		Refs: store.Refs{Stacks: []string{stack}},
+	})
+
+	for _, c := range []store.Claim{
+		{Session: "stack-waiter", Rel: "watches", Kind: "stack", Key: stack},
+		{Session: "build-waiter", Rel: "started", Kind: "build", Key: "20001"},
+	} {
+		if _, err := st.Claim(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	model, err := st.BuildReadModel(ctx, noPace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = model.Close() })
+	head, err := st.MaxSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	heard := func(t *testing.T, f store.Filter, want ...int64) {
+		t.Helper()
+		got, err := st.Query(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seqs := make([]int64, len(got))
+		for i, r := range got {
+			seqs[i] = r.Seq
+		}
+		if !slices.Equal(seqs, want) {
+			t.Fatalf("store = %v, want %v", seqs, want)
+		}
+		answer, answered, err := model.Answer(ctx, st, f)
+		if err != nil || !answered {
+			t.Fatalf("model answered = %v, %v", answered, err)
+		}
+		sameRecords(t, answer, got)
+		var first int64
+		if len(want) > 0 {
+			first = want[0]
+		}
+		for _, served := range []*store.ReadModel{nil, model} {
+			st.ServeReadModel(served)
+			matches, err := st.FirstMatches(ctx, []store.Filter{f}, head)
+			st.ServeReadModel(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matches[0].Seq != first {
+				t.Fatalf("first match with model %v = %d, want %d", served != nil, matches[0].Seq, first)
+			}
+		}
+	}
+
+	t.Run("a claimed stack hears applied and converged on drive release", func(t *testing.T) {
+		heard(t, store.Subscription{Session: "stack-waiter", Drive: "d", Reader: "worker"}.Filter(), appliedStack, convergedStack)
+	})
+	t.Run("a claimed build hears applied on drive release", func(t *testing.T) {
+		heard(t, store.Subscription{Session: "build-waiter", Drive: "d", Reader: "worker"}.Filter(), appliedStack)
+	})
+	t.Run("a kind release broadcast skips unaddressed applied but keeps addressed and other outcomes", func(t *testing.T) {
+		heard(t, store.Subscription{Session: "bystander", Drive: "release", Reader: "watcher", Kinds: []kinds.Kind{kinds.Release}}.Filter(),
+			appliedToLane, convergedStack, heldPlain, noOutcome)
+	})
+	t.Run("a root release broadcast skips unaddressed applied", func(t *testing.T) {
+		heard(t, store.Subscription{Session: "bystander-root", Drive: "release", Reader: "root", Kinds: []kinds.Kind{kinds.Release}}.Filter(),
+			convergedStack, heldPlain, noOutcome)
+	})
+	t.Run("a followed release drive skips unaddressed applied but keeps cross-drive addressed and other outcomes", func(t *testing.T) {
+		heard(t, store.Subscription{Session: "follower", Drive: "d", Reader: "follower", Follow: []store.Follow{{Drive: "release", Kinds: []kinds.Kind{kinds.Release}}}}.Filter(),
+			appliedToCrossDrive, convergedStack, heldPlain, noOutcome)
+	})
+	t.Run("peer addressing delivers applied", func(t *testing.T) {
+		heard(t, store.Subscription{Session: "peer-sess", Drive: "d", Reader: "worker"}.Filter(), appliedToPeer)
+	})
+	t.Run("plain tail filter still returns applied releases", func(t *testing.T) {
+		heard(t, store.Filter{Drive: "release", Kinds: []kinds.Kind{kinds.Release}},
+			appliedStack, appliedOther, appliedToLane, appliedToCrossDrive, appliedToPeer, convergedStack, heldPlain, noOutcome)
+	})
+	t.Run("a stack claim made after the filter routes until unclaimed", func(t *testing.T) {
+		f := store.Subscription{Session: "late-stack", Drive: "d", Reader: "worker"}.Filter()
+		heard(t, f)
+		claim := store.Claim{Session: "late-stack", Rel: "watches", Kind: "stack", Key: otherStack}
+		if _, err := st.Claim(ctx, claim); err != nil {
+			t.Fatal(err)
+		}
+		heard(t, f, appliedOther, appliedToLane, appliedToCrossDrive, appliedToPeer)
+		if _, err := st.Unclaim(ctx, claim); err != nil {
+			t.Fatal(err)
+		}
+		heard(t, f)
+	})
+}

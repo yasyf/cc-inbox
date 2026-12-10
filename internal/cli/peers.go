@@ -673,8 +673,19 @@ func newClaimCmd() *cobra.Command {
 				return err
 			}
 			sub, subscribed, err := st.SessionSubscription(cmd.Context(), holder.Session)
-			if err != nil || subscribed && !sub.PeerOnly() {
+			if err != nil {
 				return err
+			}
+			if subscribed && !sub.PeerOnly() {
+				if (harness.Procs{}).Alive(sub.Window.PID, sub.Window.Started) && !channelsOn(cmd.Context(), sub.Window.PID) {
+					return fmt.Errorf("session %s has no working channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox and run `cci subscribe`, or wait with a Monitor over `cci watch`", holder.Session, sub.Window.PID)
+				}
+				return nil
+			}
+			if cf.forLane == "" {
+				if window, werr := thisWindow(cmd.Context()); werr == nil && !channelsOn(cmd.Context(), window.PID) {
+					return fmt.Errorf("session %s has no channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox and run `cci subscribe`, or wait with a Monitor over `cci watch`", holder.Session, window.PID)
+				}
 			}
 			return fmt.Errorf("session %s has no channel subscription, so these claims wake nothing: run `cci subscribe --drive <drive> --reader <lane>` in that session", holder.Session)
 		}),

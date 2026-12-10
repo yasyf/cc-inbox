@@ -165,14 +165,26 @@ cci subscribe --drive release-demo --reader root --kind incident,decide,ask --mu
 ```
 
 ```text
-window 29348 (session 900424b6-…) subscribed: drive release-demo as root, kinds incident,decide,ask, muted state,review,note, batched done, topic kinds none, followed none, urgent repeats held 30m0s, cursor channel-900424b6-… at #28325; records arrive as <channel source="plugin:cc-inbox:channel"> tags when this session was launched with --channels plugin:cc-inbox@cc-inbox
+window 29348 (session 900424b6-…) subscribed: drive release-demo as root, kinds incident,decide,ask, muted state,review,note, batched done, topic kinds none, followed none, urgent repeats held 30m0s, cursor channel-900424b6-… at #28325; records arrive as <channel source="plugin:cc-inbox:channel"> tags
 ```
+
+`cci subscribe` checks that the window was launched with
+`--channels plugin:cc-inbox@cc-inbox` (reading process arguments or, for a
+`claude --bg` `--bg-spare` window, the job's `respawnFlags` under
+`<config dir>/jobs/<session prefix>/state.json`) and exits non-zero without
+storing a subscription when it was not, pointing to `--channels
+plugin:cc-inbox@cc-inbox` or a Monitor over `cci watch`.
 
 What arrives:
 
 - every record addressed to `root` or to its other name, `main`, whatever its
   kind;
-- other lanes' broadcasts of each `--kind`.
+- other lanes' broadcasts of each `--kind` (excluding unaddressed `release`
+  records with outcome `applied`, which arrive only through a stack or build
+  claim or explicit addressing);
+- records on the `trunk`, `github`, and `release` drives matching pull
+  requests, builds, or stacks this session claims (for example
+  `cci claim --ref stack:<project>/<env> --wake` for one stack applying).
 
 No kind list keeps a reader from a record addressed to it. In a window launched
 with `--channels`, `--batch-kinds` defaults to `done` for `root`, so a lane's
@@ -221,17 +233,21 @@ channel server and leaves the older ones running, so the newest to start owns
 the window: an older one delivers nothing, moves no cursor, and exits. A
 subscribed channel that stops any other way, such as Claude Code closing it on
 a reconnect, a reload or an exit, posts a `disconnect` record from the reader's
-lane to `communicator` in the subscription's drive, naming the window, the
+lane to `communicator` and the drive's `root` (skipping the reader's own lane,
+or using a registration's `--notify` lanes when set), naming the window, the
 session and `/mcp reconnect plugin:cc-inbox:channel`. So does a channel whose
-session stops hearing it: a tag its transcript still lacks once Claude Code
-answered two requests built after the channel sent it, since Claude Code folds
-each message it queued into the next request it builds; a long tool call builds
-none. The next tag the session hears posts `recovered`, which closes it; a daemon
-handing its channels to a new release posts neither. The cursor defaults to `channel-<session>`; give each subscription
+session stops hearing it: a tag its transcript still lacks either once Claude
+Code answered two requests built after the channel sent it (the later one three
+minutes after, since Claude Code folds each queued message into the next request
+it builds while a long tool call builds none), or three minutes after the send
+while the session sits idle at a turn end with no requests in between. The next
+tag the session hears posts `recovered`, which closes it; a daemon handing its
+channels to a new release posts neither. The cursor defaults to `channel-<session>`; give each subscription
 its own cursor. When a Monitor watched the same records, stop it after
 subscribing; records in the overlap arrive twice. A subscription belongs to the
 Claude Code window: compaction and `/clear` keep it, and the `SessionStart`
-hook moves it to the new window when the session is resumed.
+hook moves it to the new window when the session is resumed with channels
+(and drops any prior subscription if the session resumes without channels).
 `cci unsubscribe` stops delivery. Subagents and teammates share the window
 but never see its channel tags, so both commands refuse to run where
 `CCI_AGENT_ID` is set rather than replace the root's subscription with a
@@ -487,9 +503,9 @@ and `cci announce --lane` bind or move it.
 | `cci post` | Append one typed record. Requires lane, kind, and text, given as `--text` or the one argument, which a bare `-` reads from stdin; prints its sequence number. `{at}` in that text becomes the record's own Pacific time in the form readers print, such as `10:52 AM`. A clock typed in a leading `R<n> (<clock>)` stamp, such as `R84 (10:59 AM)`, is replaced with that time. A leading `H:MM AM/PM` label that labels the post, a time followed by a colon or beside the lane's own name, is replaced the same way, with a one-line hint on stderr. Any other time in the text is stored as typed, and no time refuses a post. A deadline goes in an attribute, such as `--attr due=3:00 PM`. Text taken from a `--path` file is stored as written. `--quoted` appends another writer's words, such as a relayed Slack page, after one space, and cci replaces no `{at}` and checks no withdrawal in them. |
 | `cci tail` | Read after a saved cursor, bounded by bytes. The default cursor is the session, `CLAUDE_CODE_SESSION_ID` or else `CODEX_THREAD_ID`; `drive use` sets it to the selected drive's latest record. `--since` reads an explicit window without changing the cursor. |
 | `cci watch` | Stream matching records. Polls once a second until interrupted; `--for` exits after a duration. |
-| `cci subscribe` | Deliver every record addressed to `--reader`, plus other lanes' broadcasts of each `--kind`, plus each `--follow <drive>=<kinds>` drive's broadcasts of those kinds, plus records of each `--topic-kinds` kind on any topic a record addressed to `--reader` has carried, whoever they are addressed to, minus each `--mute-kinds` kind not addressed to `--reader` and urgent repeats, to this Claude Code window's `cci` channel, advancing `--cursor`. A root follows the on-call feed with `--follow oncall=incident`. The cursor defaults to `channel-<session>`; a new cursor starts at the head. |
+| `cci subscribe` | Deliver every record addressed to `--reader`, plus other lanes' broadcasts of each `--kind` (excluding unaddressed `applied` releases), plus each `--follow <drive>=<kinds>` drive's broadcasts of those kinds, plus records of each `--topic-kinds` kind on any topic a record addressed to `--reader` has carried, whoever they are addressed to, plus records routed by the session's pull-request, build, and stack claims, minus each `--mute-kinds` kind not addressed to `--reader` and urgent repeats, to this Claude Code window's `cci` channel, advancing `--cursor`. Refuses windows launched without `--channels plugin:cc-inbox@cc-inbox` (checking `respawnFlags` for `claude --bg` windows) and points to a Monitor over `cci watch`. A root follows the on-call feed with `--follow oncall=incident`. The cursor defaults to `channel-<session>`; a new cursor starts at the head. |
 | `cci unsubscribe` | Stop this window's channel delivery. |
-| `cci session register <alias>` | Keep a session alive under `<alias>` in the tmux session named `<alias>`, where `cci session run` starts `--command` from `--cwd` and starts it again with `--resume` and `--resume-prompt` each time Claude Code exits. `--session` defaults to this one and `--new` starts a fresh one. The alias owns the session's channel subscription, set by the flags `cci subscribe` takes, so each window the session runs in hears it; `--notify` names the lanes told when its channel disconnects, `communicator` by default. Registering again replaces what the alias holds and keeps its cursor; `cci subscribe` and `cci unsubscribe` refuse a registered session. |
+| `cci session register <alias>` | Keep a session alive under `<alias>` in the tmux session named `<alias>`, where `cci session run` starts `--command` from `--cwd` and starts it again with `--resume` and `--resume-prompt` each time Claude Code exits. `--session` defaults to this one and `--new` starts a fresh one. The alias owns the session's channel subscription, set by the flags `cci subscribe` takes, so each window the session runs in hears it; `--notify` names the lanes told when its channel disconnects, `communicator` and the drive's `root` (excluding the reader's own lane) by default. Registering again replaces what the alias holds and keeps its cursor; `cci subscribe` and `cci unsubscribe` refuse a registered session. |
 | `cci session list` | Each alias, the session it keeps, the window it runs in, its tmux session, its cursor and the lanes it notifies. |
 | `cci session attach <alias>` | Attach this terminal, such as an Orca terminal, to the alias's tmux session, launching it when it is down; the tmux session keeps the terminal's `ORCA_TERMINAL_HANDLE` for the next start. |
 | `cci session type <alias> <line>` | Type `<line>` at the session's prompt and press Enter, as cci does with `/mcp reconnect plugin:cc-inbox:channel` when the session's channel disconnects while Claude Code runs on. |
@@ -515,7 +531,7 @@ and `cci announce --lane` bind or move it.
 | `cci relay found` | Found a relay mesh as its first owner. `--proof` names the output of `ci cci-relay prove`, or `-` for stdin; the node must carry its Secure Enclave endorsement. Then joins as owner. |
 | `cci relay enroll [NODE]` | Owner side. Admits an owner NODE pinned here, or with `--tier service --pub <key> --allow '<drives>\|<kinds>' --label <name>` a scoped writer, after Touch ID through `synckitd consent request`, and shares the current group key with it. `--endorsement` carries an owner's endorsement so it can approve pairings. |
 | `cci peers` | List the nodes this one trusts with tier and how each was admitted: `self`, `mesh` (synckit host), `pair`, or `relay`. `--mesh` adds each joined relay's member directory, flagging nodes the relay lists that are not pinned here and tier mismatches. `--json` emits one object per node. |
-| `cci claim` | Tie this session to artifacts as `<rel> <kind>:<key>`: `--pr`, `--build`, `--branch`, `--worktree`, `--issue`, `--thread`, `--stack`, `--target`, `--subsystem`, or `--ref <kind>:<key>`, with `--rel` (default `owns`); `--for <lane>@<drive>` ties the lane's live session instead. Posted records derive claims on their own `--pr`, `--build`, `--stack` and `--target` refs for the posting lane's sessions. |
+| `cci claim` | Tie this session to artifacts as `<rel> <kind>:<key>`: `--pr`, `--build`, `--branch`, `--worktree`, `--issue`, `--thread`, `--stack`, `--target`, `--subsystem`, or `--ref <kind>:<key>`, with `--rel` (default `owns`); `--for <lane>@<drive>` ties the lane's live session instead; `--wake` verifies the session has a working channel subscription (launched with `--channels plugin:cc-inbox@cc-inbox`). Claimed pull requests, builds, and stacks route matching `trunk`, `github`, and `release` records to the session's channel. Posted records derive claims on their own `--pr`, `--build`, `--stack` and `--target` refs for the posting lane's sessions. |
 | `cci unclaim` | Drop this session's explicit claims; derived ones stay with their records. |
 | `cci serve` | Start or reuse the daemon, print its HTTP URL, and return. |
 | `cci supervise` | Linux only. Run the daemon's supervisor in the foreground and start the daemon under it, for a host with no launchd. |
@@ -685,8 +701,8 @@ matching topic or `--re`. Only a resolver with a later sequence closes the opene
 | `github` | 14 days | A GitHub pull request, review or check change, or a push to the default branch, with the action or conclusion in `--outcome` and the commit in `--commit`. A commit status or a push names no pull request. A channel subscriber hears each one naming a pull request its session claims, and each status on a commit a claimed pull request's record carries, except a running or pending check and an edited, labeled or unlabeled pull request. |
 | `spawn` | None | A lane's start: `--lane-ref <lane> --attr brief=<absolute path> --attr model=<model>`, with `--attr effort=` and `--attr task=` when known. Kept, never expiring; `cci who` lists the lane as spawned until a thread binds it. |
 | `review` | None | A rules-review verdict; use `--outcome` for the result. |
-| `disconnect` | None | A subscribed session's channel stopped; its channel server posts it to `communicator`. Open until `withdraw` or a resolver, such as the `recovered` record the session's next channel server posts with `--resolves`. |
-| `release` | None | A production release's state, with `held`, `converged`, `failed` or `cancelled` in `--outcome` and its release and launcher build URLs in `--build`. A channel subscriber hears each one on the `release` drive naming a build its session claims with `cci claim --build`. |
+| `disconnect` | None | A subscribed session's channel stopped or stopped hearing tags (across two API requests or after three minutes idle at a turn end); its channel server posts it to `communicator` and the drive's `root` (skipping the reader's own lane, or using `--notify` lanes). Open until `withdraw` or a resolver, such as the `recovered` record the session's next channel server posts with `--resolves`. |
+| `release` | None | A production release's state, with `held`, `converged`, `applied`, `failed` or `cancelled` in `--outcome`, its release and launcher build URLs in `--build`, and its deploy stacks in `--stack`. A channel subscriber hears each one on the `release` drive naming a build (`cci claim --build`) or stack (`cci claim --ref stack:<project>/<env>`) its session claims. `applied` records reach a subscription only through a claim or explicit addressing, never as a `--kind release` or `--follow release=release` broadcast; `cci tail`, `find` and `grep` still show them. |
 | `owner`, `mechanism`, `evidence`, `correction`, `applied`, `handoff`, `head`, `contract` | None | Unpaired. |
 | `retro`, `posted`, `design`, `serving`, `ready`, `duplicate` | None | Unpaired. |
 | `stand-down`, `not-ours`, `stopped`, `refuse`, `fail`, `recovered` | None | Unpaired. |

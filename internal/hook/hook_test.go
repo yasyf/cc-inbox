@@ -139,7 +139,7 @@ func TestSessionStartRepointsSubscription(t *testing.T) {
 		{"an unrelated session reuses the pid", "s3", recycled, ""},
 	}
 	for _, step := range steps {
-		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, false, &bytes.Buffer{}); err != nil {
+		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, true, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 		sub, ok, err := st.Subscription(ctx, step.window)
@@ -154,6 +154,29 @@ func TestSessionStartRepointsSubscription(t *testing.T) {
 	}
 }
 
+func TestSessionStartDropsPriorSubscriptionInUnchanneledWindow(t *testing.T) {
+	st, _ := testutil.Store(t)
+	ctx := context.Background()
+	launched := store.Window{PID: 100, Started: 1}
+	resumed := store.Window{PID: 200, Started: 2}
+	if _, err := st.Subscribe(ctx, store.Subscription{Session: "s1", Window: launched, Drive: "d", Reader: "worker", Cursor: "channel-s1"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1", Source: "resume"}, resumed, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []store.Window{launched, resumed} {
+		if _, ok, err := st.Subscription(ctx, w); err != nil || ok {
+			t.Fatalf("window %+v subscription = %v %v, want dropped", w, ok, err)
+		}
+	}
+	got := hookContext(t, &out, "SessionStart")
+	if !strings.Contains(got, "--channels plugin:cc-inbox@cc-inbox") || !strings.Contains(got, "cci watch") {
+		t.Fatalf("context = %q, want channel launch flag and cci watch advice", got)
+	}
+}
+
 func TestSessionStartSaysTheSubscriptionCameBack(t *testing.T) {
 	st, _ := testutil.Store(t)
 	ctx := context.Background()
@@ -163,14 +186,14 @@ func TestSessionStartSaysTheSubscriptionCameBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	var back bytes.Buffer
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, false, &back); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, true, &back); err != nil {
 		t.Fatal(err)
 	}
 	if got := hookContext(t, &back, "SessionStart"); !strings.Contains(got, "subscription back") || !strings.Contains(got, "owner-relay") {
 		t.Fatalf("context = %q, want the reader that came back", got)
 	}
 	var again bytes.Buffer
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, false, &again); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s1"}, resumed, true, &again); err != nil {
 		t.Fatal(err)
 	}
 	if got := hookContext(t, &again, "SessionStart"); strings.Contains(got, "subscription back") {
@@ -202,7 +225,7 @@ func TestSessionStartKeepsARegisteredSessionsSubscription(t *testing.T) {
 		{"the cleared session started again", "s2", relaunched, "s2", "s2"},
 	}
 	for _, step := range steps {
-		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, false, &bytes.Buffer{}); err != nil {
+		if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: step.session}, step.window, true, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 		sub, ok, err := st.Subscription(ctx, step.window)
@@ -1306,7 +1329,7 @@ func TestSessionStartKeepsTheLaneTheWindowSubscribedAs(t *testing.T) {
 	if err := st.ClaimLane(ctx, store.PeerKey{Session: "s1"}, "d", "owner-relay", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s2", Source: "clear"}, window, false, &bytes.Buffer{}); err != nil {
+	if err := hook.SessionStart(ctx, st, hook.Payload{SessionID: "s2", Source: "clear"}, window, true, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if b, ok, err := st.Binding(ctx, store.PeerKey{Session: "s2"}); err != nil || !ok || b.Drive != "d" || b.Lane != "owner-relay" {

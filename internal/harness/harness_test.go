@@ -1,8 +1,10 @@
 package harness_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +130,34 @@ func TestRecentSessionsGivesEachCallerItsOwnMap(t *testing.T) {
 	second, err := harness.RecentSessions(dir)
 	if err != nil || len(second) != 1 {
 		t.Errorf("after a caller deleted from its map = %v, %v; want the session", second, err)
+	}
+}
+
+func TestJobFlagsReadsRespawnFlagsFromConfigDir(t *testing.T) {
+	configDir := t.TempDir()
+	sessionsDir := filepath.Join(configDir, "sessions")
+	jobDir := filepath.Join(configDir, "jobs", "6932b560")
+	for _, dir := range []string{sessionsDir, jobDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, sessionsDir, "7668.json", `{"pid":7668,"sessionId":"6932b560-6458-4c10-b901-52e6c3fc90f5","kind":"bg"}`)
+	write(t, jobDir, "state.json", `{"respawnFlags":["--name","lane-1","--channels","plugin:cc-inbox@cc-inbox"]}`)
+	ctx := harness.WithConfigDir(context.Background(), configDir)
+	got, err := harness.JobFlags(ctx, 7668)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--name", "lane-1", "--channels", "plugin:cc-inbox@cc-inbox"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("JobFlags() = %q, want %q", got, want)
+	}
+	if _, err := harness.JobFlags(ctx, 9999); err == nil {
+		t.Fatal("JobFlags() for a missing session succeeded")
+	}
+	write(t, sessionsDir, "7669.json", `{"pid":7669,"sessionId":"1cda365a-6557-423b-a3c5-c87646f48c70"}`)
+	if _, err := harness.JobFlags(ctx, 7669); err == nil {
+		t.Fatal("JobFlags() for a missing job state succeeded")
 	}
 }

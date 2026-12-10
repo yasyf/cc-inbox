@@ -1697,7 +1697,7 @@ func TestADeafSessionPastItsHourlyReconnectsGetsNoneTyped(t *testing.T) {
 		d := testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Disconnect, To: []string{"communicator"}, Text: fmt.Sprintf("disconnect %d", i)})
 		testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Recovered, To: []string{"communicator"}, Resolves: d.Seq, Text: fmt.Sprintf("recovered %d", i)})
 	}
-	_, owe, err := deafened(ctx, st, window, tag{kind: string(kinds.Ask), seq: 1})
+	_, owe, err := deafened(ctx, st, window, tag{kind: string(kinds.Ask), seq: 1}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1779,6 +1779,139 @@ func TestASessionDeafToItsChannelHasItsReconnectTypedOnceAtItsTurnEndAndHearingR
 	}
 	recoveredFrom(t, st, posted[0].Seq)
 	cursorReaches(t, st, sub.Cursor, second.Seq)
+}
+
+func startLedger(t *testing.T, st *store.Store, sub store.Subscription) <-chan map[string]string {
+	t.Helper()
+	ctx := context.Background()
+	l, err := newLedger(ctx, st, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := make(chan map[string]string, 8)
+	followCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- l.listen(followCtx, func(ctx context.Context) error {
+			return follow(ctx, st, sub, false, l, func(_ string, params any) error {
+				sent <- params.(map[string]any)["meta"].(map[string]string)
+				return nil
+			})
+		})
+	}()
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	return sent
+}
+
+func TestAnIdleSessionThatNeverHearsATagPostsDisconnectToCommunicatorAndRoot(t *testing.T) {
+	ctx := context.Background()
+	st, clock := newStore(t)
+	now = clock.Now
+	t.Cleanup(func() { now = time.Now })
+	sub := store.Subscription{Session: "s1", Window: window, Drive: "d", Reader: "chain-unheld-staging", Cursor: "channel-s1"}
+	if _, err := st.Subscribe(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcribe(ctx, turnEnd(clock.Now()), jsonLine(map[string]any{"type": "last-prompt", "lastPrompt": "wait"})); err != nil {
+		t.Fatal(err)
+	}
+	sent := startLedger(t, st, sub)
+	rec := testutil.Post(t, st, store.Record{Lane: "platy", Kind: kinds.Report, To: []string{"chain-unheld-staging"}, Text: "ready"})
+	tag := <-sent
+
+	clock.Advance(deafAfter - time.Second)
+	time.Sleep(20 * interval)
+	if posted := disconnects(t, st); len(posted) != 0 {
+		t.Fatalf("disconnects before deafAfter = %+v, want none", posted)
+	}
+
+	clock.Advance(time.Second)
+	posted := waitDisconnect(t, st)
+	if len(posted) != 1 || posted[0].Lane != "chain-unheld-staging" || !slices.Equal(posted[0].To, []string{"communicator", "root"}) {
+		t.Fatalf("disconnects = %+v, want one from chain-unheld-staging to communicator and root", posted)
+	}
+	wantPart := fmt.Sprintf("#%d is not in its transcript %s after the channel sent it while the session sits idle at a turn end", rec.Seq, deafAfter)
+	if !strings.Contains(posted[0].Text, wantPart) {
+		t.Fatalf("disconnect text = %q, want %q", posted[0].Text, wantPart)
+	}
+
+	if err := transcribe(ctx, queuedLine(tagText(Source, tag))); err != nil {
+		t.Fatal(err)
+	}
+	recoveredFrom(t, st, posted[0].Seq)
+	recovered, err := st.Query(ctx, store.Filter{Drive: "d", Kinds: []kinds.Kind{kinds.Recovered}})
+	if err != nil || len(recovered) != 1 || !slices.Equal(recovered[0].To, []string{"communicator", "root"}) {
+		t.Fatalf("recovered = %+v, %v; want one addressed to communicator and root", recovered, err)
+	}
+}
+
+func TestABusySessionDoesNotTriggerIdleDeafnessUntilItsTurnEnds(t *testing.T) {
+	ctx := context.Background()
+	st, clock := newStore(t)
+	now = clock.Now
+	t.Cleanup(func() { now = time.Now })
+	sub := store.Subscription{Session: "s1", Window: window, Drive: "d", Reader: "worker", Cursor: "channel-s1"}
+	if _, err := st.Subscribe(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcribe(ctx, turnEnd(clock.Now()), toolResult(clock.Now(), false)); err != nil {
+		t.Fatal(err)
+	}
+	sent := startLedger(t, st, sub)
+	testutil.Post(t, st, store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"worker"}, Text: "ping"})
+	<-sent
+
+	clock.Advance(2 * deafAfter)
+	time.Sleep(20 * interval)
+	if posted := disconnects(t, st); len(posted) != 0 {
+		t.Fatalf("disconnects while session is busy = %+v, want none", posted)
+	}
+
+	if err := transcribe(ctx, turnEnd(clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	var posted []store.Record
+	for deadline := time.Now().Add(5 * time.Second); len(posted) == 0; time.Sleep(interval) {
+		clock.Advance(idle)
+		if posted = disconnects(t, st); time.Now().After(deadline) {
+			t.Fatal("disconnect did not fire after the busy turn ended with an unheard tag past deafAfter")
+		}
+	}
+	if len(posted) != 1 || !slices.Equal(posted[0].To, []string{"communicator", "root"}) {
+		t.Fatalf("disconnects = %+v, want one to communicator and root", posted)
+	}
+}
+
+func TestAnIdleRegisteredSessionDisconnectRespectsNotifyAndTypesReconnect(t *testing.T) {
+	ctx := context.Background()
+	st, clock := newStore(t)
+	now = clock.Now
+	t.Cleanup(func() { now = time.Now })
+	tmux, calls := fakeTmux(t, true)
+	sub := register(t, st, window, tmux, "meta").Subscription
+	if err := transcribe(ctx, turnEnd(clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	sent := startLedger(t, st, sub)
+	testutil.Post(t, st, store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"root"}, Text: "wake"})
+	<-sent
+
+	clock.Advance(deafAfter)
+	posted := waitDisconnect(t, st)
+	if len(posted) != 1 || !slices.Equal(posted[0].To, []string{"meta"}) {
+		t.Fatalf("disconnects = %+v, want one addressed only to meta", posted)
+	}
+	typed := "has-session -t =release-demo-coordinator\nsend-keys -t =release-demo-coordinator: -l " + hook.ReconnectCommand + "\nsend-keys -t =release-demo-coordinator: Enter\n"
+	for deadline := time.Now().Add(5 * time.Second); tmuxCalls(t, calls) != typed; time.Sleep(interval) {
+		if time.Now().After(deadline) {
+			t.Fatalf("tmux was called with %q, want immediate reconnect %q", tmuxCalls(t, calls), typed)
+		}
+	}
 }
 
 func TestARegisteredSessionsNewChannelReplaysWhatItsCursorMissedOwnerRecordsFirst(t *testing.T) {

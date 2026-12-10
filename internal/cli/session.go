@@ -65,7 +65,7 @@ keeps its cursor; cci session rm ends it.`,
 			}
 			channeled := slices.Contains(channelArgs(strings.Fields(command)), "plugin:cc-inbox@")
 			if window.PID != 0 {
-				channeled = channelsOn(window.PID)
+				channeled = channelsOn(ctx, window.PID)
 			}
 			sub, err := flags.subscription(ctx, st, session, window, channeled, "channel-"+args[0])
 			if err != nil {

@@ -57,6 +57,8 @@ type ledger struct {
 	deaf    bool
 }
 
+const tailInspect = 64 << 10
+
 func newLedger(ctx context.Context, st *store.Store, sub store.Subscription) (*ledger, error) {
 	path, err := transcriptOf(ctx, sub.Session)
 	if err != nil {
@@ -66,7 +68,55 @@ func newLedger(ctx context.Context, st *store.Store, sub store.Subscription) (*l
 	if err != nil {
 		return nil, fmt.Errorf("stat the session's transcript: %w", err)
 	}
-	return &ledger{st: st, session: sub.Session, window: sub.Window, path: path, read: info.Size(), sent: map[string]int64{}}, nil
+	return &ledger{
+		st:      st,
+		session: sub.Session,
+		window:  sub.Window,
+		path:    path,
+		read:    info.Size(),
+		ended:   lastEnded(path, info.Size(), now()),
+		sent:    map[string]int64{},
+	}, nil
+}
+
+func lastEnded(path string, size int64, at time.Time) time.Time {
+	if size == 0 {
+		return time.Time{}
+	}
+	f, err := os.Open(path) //nolint:gosec // G304: path is the session's transcript under the Claude config dir.
+	if err != nil {
+		return time.Time{}
+	}
+	defer func() { _ = f.Close() }()
+	start := max(int64(0), size-tailInspect)
+	if start > 0 {
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return time.Time{}
+		}
+	}
+	r := bufio.NewReader(io.LimitReader(f, size-start))
+	if start > 0 {
+		if _, err := r.ReadBytes('\n'); err != nil {
+			return time.Time{}
+		}
+	}
+	var ended time.Time
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			if e, ok := transcriptEvent(line); ok {
+				switch {
+				case e.Type == "user", e.Type == "assistant" && e.RequestID != "":
+					ended = time.Time{}
+				case isTurnEnd(e):
+					ended = at
+				}
+			}
+		}
+		if err != nil {
+			return ended
+		}
+	}
 }
 
 func (l *ledger) listen(ctx context.Context, fn func(context.Context) error) error {
@@ -114,18 +164,23 @@ func (l *ledger) hearAll(ctx context.Context, transcript io.Reader) error {
 }
 
 type event struct {
-	Type        string    `json:"type"`
-	Subtype     string    `json:"subtype"`
-	IsSidechain bool      `json:"isSidechain"`
-	Timestamp   time.Time `json:"timestamp"`
-	RequestID   string    `json:"requestId"`
-	Message     struct {
+	Type                  string    `json:"type"`
+	Subtype               string    `json:"subtype"`
+	IsSidechain           bool      `json:"isSidechain"`
+	PreventedContinuation bool      `json:"preventedContinuation"`
+	Timestamp             time.Time `json:"timestamp"`
+	RequestID             string    `json:"requestId"`
+	Message               struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 	Attachment struct {
 		Type   string          `json:"type"`
 		Prompt json.RawMessage `json:"prompt"`
 	} `json:"attachment"`
+}
+
+func isTurnEnd(e event) bool {
+	return e.Type == "system" && ((e.Subtype == "stop_hook_summary" && !e.PreventedContinuation) || e.Subtype == "turn_duration")
 }
 
 func transcriptEvent(line []byte) (event, bool) {
@@ -159,8 +214,8 @@ func (l *ledger) hear(ctx context.Context, line []byte) {
 	switch {
 	case e.Type == "user":
 		l.asked, l.ended = e.Timestamp, time.Time{}
-	case e.Type == "system" && e.Subtype == "stop_hook_summary":
-		l.ended = time.Now()
+	case isTurnEnd(e):
+		l.ended = now()
 	case e.Type == "assistant" && e.RequestID != "" && e.RequestID != l.request:
 		l.request, l.ended = e.RequestID, time.Time{}
 		if l.asked.IsZero() {
@@ -171,18 +226,29 @@ func (l *ledger) hear(ctx context.Context, line []byte) {
 		if !lost {
 			return
 		}
-		r, owe, err := deafened(ctx, l.st, l.window, t)
-		if err != nil {
-			slog.Warn("cci channel: tell the session's notify lanes it stopped hearing", "seq", t.seq, "err", err)
-		}
-		if owe {
-			l.retype = &r
-		}
+		l.markDeaf(ctx, t, false)
+	}
+}
+
+func (l *ledger) markDeaf(ctx context.Context, t tag, atRest bool) {
+	r, owe, err := deafened(ctx, l.st, l.window, t, atRest)
+	if err != nil {
+		slog.Warn("cci channel: tell the session's notify lanes it stopped hearing", "seq", t.seq, "err", err)
+	}
+	if owe {
+		l.retype = &r
 	}
 }
 
 func (l *ledger) rest(ctx context.Context) {
-	if l.retype == nil || l.ended.IsZero() || time.Since(l.ended) < idle {
+	at := now()
+	if l.ended.IsZero() || at.Sub(l.ended) < idle {
+		return
+	}
+	if t, lost := l.idleDeaf(at); lost {
+		l.markDeaf(ctx, t, true)
+	}
+	if l.retype == nil {
 		return
 	}
 	r := *l.retype
@@ -234,7 +300,7 @@ func (l *ledger) owe(t tag, moves ...store.CursorMove) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.note(moves)
-	l.owed = append(l.owed, owed{tag: t, moves: moves, sent: time.Now()})
+	l.owed = append(l.owed, owed{tag: t, moves: moves, sent: now()})
 }
 
 func (l *ledger) delivered(ctx context.Context, sub store.Subscription, seq int64) error {
@@ -292,6 +358,21 @@ func (l *ledger) answered(asked time.Time) (tag, bool) {
 	}
 	l.deaf = true
 	return l.owed[lost].tag, true
+}
+
+func (l *ledger) idleDeaf(at time.Time) (tag, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.deaf {
+		return tag{}, false
+	}
+	for i := range l.owed {
+		if o := &l.owed[i]; !o.heard && at.Sub(o.sent) >= deafAfter {
+			l.deaf = true
+			return o.tag, true
+		}
+	}
+	return tag{}, false
 }
 
 func (l *ledger) note(moves []store.CursorMove) {

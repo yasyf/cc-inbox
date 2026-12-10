@@ -63,10 +63,11 @@ func (s Subscription) PeerOnly() bool {
 
 // Filter selects what the channel delivers on arrival: every record addressed
 // to the reader but those of a batch kind, other lanes' broadcasts of its
-// kinds but those it mutes, and the merges and ejections of the pull requests
-// its session claims. A peer-only subscription selects its peer mail alone.
+// kinds (other than applied release records) but those it mutes, and the
+// records its session's pull-request, build and stack claims route to it. A
+// peer-only subscription selects its peer mail alone.
 func (s Subscription) Filter() Filter {
-	f := Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat}
+	f := Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat, QuietApplied: true}
 	if s.PeerOnly() {
 		f.ClaimedBy = ""
 	}
