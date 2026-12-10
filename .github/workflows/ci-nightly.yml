@@ -1,0 +1,125 @@
+name: CI nightly
+
+on:
+  schedule:
+    - cron: "37 10 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          repo_id = int(os.environ["REPO_ID"])
+          head_sha = os.environ["GITHUB_SHA"]
+          event = os.environ["GITHUB_EVENT_NAME"]
+
+          def emit(should_run):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write(f"commit={head_sha}\n")
+                  out.write(f"run={'true' if should_run else 'false'}\n")
+
+          if event != "schedule":
+              emit(True)
+              raise SystemExit(0)
+
+          def api(path):
+              res = subprocess.run(["gh", "api", path], text=True, capture_output=True)
+              if res.returncode != 0:
+                  return None
+              return json.loads(res.stdout)
+
+          head_commit = api(f"repos/{repo}/git/commits/{head_sha}")
+          if not isinstance(head_commit, dict) or not (head_commit.get("tree") or {}).get("sha"):
+              emit(True)
+              raise SystemExit(0)
+          head_tree = head_commit["tree"]["sha"]
+
+          required = ("test (cli)", "test (store)", "test (rest)", "checks")
+          tree_cache = {head_sha: head_tree}
+
+          def matches_job(job_name, target):
+              return job_name == target or job_name.endswith(f" / {target}")
+
+          def full_suite_passed(run_id):
+              jobs_resp = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+              if not isinstance(jobs_resp, dict):
+                  return False
+              jobs = jobs_resp.get("jobs") or []
+              for target in required:
+                  match = next(
+                      (j for j in jobs if matches_job(j.get("name", ""), target) and j.get("conclusion") == "success"),
+                      None,
+                  )
+                  if match is None:
+                      return False
+                  if target == "test (rest)" and any(s.get("name") == "Test (race, rest, selected)" for s in match.get("steps") or []):
+                      return False
+              return True
+
+          already_passed = False
+          for workflow, allowed_events in (("ci.yml", {"push"}), ("ci-nightly.yml", {"schedule", "workflow_dispatch"})):
+              runs_resp = api(f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&status=success&per_page=10")
+              if not isinstance(runs_resp, dict):
+                  emit(True)
+                  raise SystemExit(0)
+              for run in runs_resp.get("workflow_runs") or []:
+                  if run.get("event") not in allowed_events:
+                      continue
+                  if (run.get("head_repository") or {}).get("id") != repo_id:
+                      continue
+                  sha = run.get("head_sha")
+                  if not sha:
+                      continue
+                  if sha not in tree_cache:
+                      commit_resp = api(f"repos/{repo}/git/commits/{sha}")
+                      if not isinstance(commit_resp, dict):
+                          emit(True)
+                          raise SystemExit(0)
+                      tree_cache[sha] = (commit_resp.get("tree") or {}).get("sha", "")
+                  if tree_cache[sha] != head_tree:
+                      continue
+                  if full_suite_passed(run["id"]):
+                      already_passed = True
+                      print(f"full suite already passed in {workflow} run {run['id']} (commit {sha}, tree {head_tree})")
+                      break
+              if already_passed:
+                  break
+
+          emit(not already_passed)
+          PY
+
+  ci:
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.check.outputs.commit }}
