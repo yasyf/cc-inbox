@@ -102,20 +102,20 @@ jobs:
         uses: yasyf/cc-skills/.github/actions/release-owed@14bae48af8f2c6c1cf2ebdb6ff039915eb5b2fe4
         with:
           enable: release-hourly.yml
-      - if: steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push')
+      - if: ${{ !cancelled() && steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 50
           path: src
-      - if: steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push')
+      - if: ${{ !cancelled() && steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/setup-go@v6
         with:
           go-version-file: src/go.mod
           cache: true
           cache-dependency-path: src/go.sum
       - id: select
-        if: steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true'
+        if: ${{ !cancelled() && steps.tree.outputs.tested != 'true' && steps.pr.outputs.passed != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO_ID: ${{ github.repository_id }}
@@ -336,7 +336,7 @@ jobs:
 
   compile:
     needs: gate
-    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.result == 'success' && needs.gate.outputs.tested != 'true' && needs.gate.outputs.pr_passed == 'true' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' && needs.gate.outputs.pr_passed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -355,13 +355,13 @@ jobs:
 
   test:
     needs: gate
-    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.result == 'success' && needs.gate.outputs.tested != 'true' && needs.gate.outputs.pr_passed != 'true' && needs.gate.outputs.suites != '[]' && needs.gate.outputs.suites != '' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' && needs.gate.outputs.pr_passed != 'true' && needs.gate.outputs.suites != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.gate.outputs.suites) }}
+        suite: ${{ fromJSON(needs.gate.outputs.suites || '["cli","store","rest"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -391,7 +391,7 @@ jobs:
 
   checks:
     needs: gate
-    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.result == 'success' && needs.gate.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
