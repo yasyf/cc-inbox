@@ -139,19 +139,33 @@ func Read(r io.Reader) (Payload, error) {
 func SessionStart(ctx context.Context, st *store.Store, p Payload, window store.Window, channeled bool, w io.Writer) error {
 	note := ""
 	if window.PID != 0 {
-		var err error
-		if note, err = repoint(ctx, st, p.SessionID, window); err != nil {
-			return err
-		}
-		if err := keepSubscribedLane(ctx, st, p, window); err != nil {
-			return err
-		}
-		if channeled && p.AgentID == "" && !p.IsCursor() && (p.Source == "startup" || p.Source == "resume") {
-			subscribed, err := subscribePeerMail(ctx, st, p.SessionID, window)
+		switch {
+		case channeled:
+			var err error
+			if note, err = repoint(ctx, st, p.SessionID, window); err != nil {
+				return err
+			}
+			if err := keepSubscribedLane(ctx, st, p, window); err != nil {
+				return err
+			}
+			if p.AgentID == "" && !p.IsCursor() && (p.Source == "startup" || p.Source == "resume") {
+				subscribed, err := subscribePeerMail(ctx, st, p.SessionID, window)
+				if err != nil {
+					return err
+				}
+				note += subscribed
+			}
+		case p.AgentID == "":
+			sub, ok, err := st.SessionSubscription(ctx, p.SessionID)
 			if err != nil {
 				return err
 			}
-			note += subscribed
+			if ok {
+				if _, err := st.Unsubscribe(ctx, sub.Window); err != nil {
+					return err
+				}
+				note = fmt.Sprintf("window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so cci dropped this session's previous channel subscription; no record will ever wake this session until it runs with --channels plugin:cc-inbox@cc-inbox, or waits with a Monitor over `cci watch`.\n", window.PID)
+			}
 		}
 	}
 	b, ok, err := st.Binding(ctx, p.Key())
