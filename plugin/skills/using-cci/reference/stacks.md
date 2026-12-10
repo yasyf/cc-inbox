@@ -27,6 +27,23 @@ An explicit `--resolves` link closes only the named item.
 A `fix-live` record can close a defect and a separate imported deployment
 block by ref; a native `blocked` record still needs `unblock`.
 
+## Wait on a stack to apply
+
+In a Claude Code window launched with `--channels plugin:cc-inbox@cc-inbox`,
+subscribe once and claim the stack:
+
+```bash
+cci subscribe --drive demo --reader walker
+cci claim --ref stack:api/plat-usw2-staging --wake
+```
+
+Every `release` record on the `release` drive whose stack refs include
+`api/plat-usw2-staging` (including outcome `applied`) then wakes the session
+over its channel, so it can end its turn without polling. Unaddressed `applied`
+release records stay off `--kind release` and `--follow release=release`
+broadcasts so they do not wake unrelated subscribers, while `cci tail`,
+`cci find`, and `cci grep` still list them.
+
 ## A deploy block, end to end
 
 For a new drive:
