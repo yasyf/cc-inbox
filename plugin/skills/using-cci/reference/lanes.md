@@ -15,10 +15,13 @@ for it, such as a drive handler's own `claude --bg` session, carries
 so it posts as the lanes its parent holds without being refused as their second
 binder. Each `cci drive use` sets the session's cursor to the selected drive's
 latest record, including when rebinding the same drive. An empty drive starts at
-sequence 0. A root binding also enables owner-prompt capture through the plugin:
+sequence 0. A root binding also enables owner-prompt capture through the plugin,
+and `cci drive use --clear` drops the session's drive binding so later commands
+derive their drive again:
 
 ```bash
 cci drive use release-demo --root
+cci drive use --clear
 ```
 
 ## Refused posts, turn ends and successors
