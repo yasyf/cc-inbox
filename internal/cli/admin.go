@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -72,15 +73,33 @@ func newCompactCmd() *cobra.Command {
 
 func newDriveCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "drive", Short: "Bind this session to a drive, or list drives"}
-	var root bool
+	var root, clearBinding bool
 	use := &cobra.Command{
-		Use:   "use DRIVE",
-		Short: "Bind this session to DRIVE so --drive defaults to it",
-		Args:  cobra.ExactArgs(1),
+		Use:   "use [DRIVE]",
+		Short: "Bind this session to DRIVE so --drive defaults to it, or --clear to unbind it",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if clearBinding {
+				if len(args) != 0 {
+					return errors.New("--clear takes no drive argument")
+				}
+				return nil
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		RunE: withStore(func(cmd *cobra.Command, st *store.Store, args []string) error {
 			self := SelfPeer(cmd.Context())
 			if self.Session == "" {
 				return errNoPeerSession
+			}
+			if clearBinding {
+				if err := st.Unbind(cmd.Context(), self); err != nil {
+					return err
+				}
+				if err := announceSelf(cmd.Context(), st); err != nil {
+					return err
+				}
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "session %s unbound\n", self)
+				return err
 			}
 			if err := st.Bind(cmd.Context(), self, args[0], root); err != nil {
 				return err
@@ -93,6 +112,8 @@ func newDriveCmd() *cobra.Command {
 		}),
 	}
 	use.Flags().BoolVar(&root, "root", false, "this session is the drive's root: its prompts are recorded as owner records")
+	use.Flags().BoolVar(&clearBinding, "clear", false, "unbind this session from its drive so later commands derive their drive again")
+	use.MarkFlagsMutuallyExclusive("clear", "root")
 	var asJSON bool
 	ls := &cobra.Command{
 		Use:   "ls",

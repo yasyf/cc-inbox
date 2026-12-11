@@ -978,20 +978,27 @@ func resolveRecipients(ctx context.Context, st *store.Store, drive string, to []
 	return out, nil
 }
 
+const peerDrive = "peer"
+
 func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string, error) {
+	addr, _, err := lookupPeer(ctx, st, t, target)
+	return addr, err
+}
+
+func lookupPeer(ctx context.Context, st *store.Store, t, target string) (string, peers.View, error) {
 	origin, rest := store.SplitPeer(target)
 	if origin == "" || origin == st.Self() {
 		origin = peers.LocalOrigin
 	}
 	session, agent, _ := strings.Cut(rest, "/")
 	if origin != peers.LocalOrigin && agent == "" && (isFullUUID(session) || steer.IsFullCloudAgentID(session)) {
-		return store.PeerAddressOn(origin, session), nil
+		return store.PeerAddressOn(origin, session), peers.View{}, nil
 	}
 	v, err := onePeer(ctx, st, peers.Filter{Origin: origin, Session: session, Agent: agent, Root: agent == ""})
 	if errors.Is(err, sql.ErrNoRows) && origin == peers.LocalOrigin && agent == "" && steer.IsFullCloudAgentID(session) {
 		v, err = onePeer(ctx, st, peers.Filter{Session: session, Root: true})
 		if errors.Is(err, sql.ErrNoRows) {
-			return store.PeerAddress(session), nil
+			return store.PeerAddress(session), peers.View{}, nil
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1004,15 +1011,15 @@ func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string
 		v, err = onePeer(ctx, st, peers.Filter{Origin: origin, Session: self.Session, Agent: rest})
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("--to %s: no session has that id prefix or name, no agent of it that id or name, and no agent of this session that id or name; cci who --all lists them", t)
+		return "", peers.View{}, fmt.Errorf("--to %s: no session has that id prefix or name, no agent of it that id or name, and no agent of this session that id or name; cci who --all lists them", t)
 	}
 	if err != nil {
-		return "", fmt.Errorf("--to %s: %w", t, err)
+		return "", peers.View{}, fmt.Errorf("--to %s: %w", t, err)
 	}
 	if v.Origin != "" {
-		return store.PeerAddressOn(v.Origin, v.Key().String()), nil
+		return store.PeerAddressOn(v.Origin, v.Key().String()), v, nil
 	}
-	return store.PeerAddress(v.Key().String()), nil
+	return store.PeerAddress(v.Key().String()), v, nil
 }
 
 func isFullUUID(s string) bool {

@@ -876,6 +876,19 @@ ON CONFLICT (name, drive) DO UPDATE SET seq = excluded.seq`, k.String(), drive, 
 	return nil
 }
 
+func (s *Store) Unbind(ctx context.Context, k PeerKey) error {
+	role := "session"
+	if k.Agent != "" {
+		role = "agent"
+	}
+	if _, err := s.rw.ExecContext(ctx, `UPDATE sessions SET drive = '', root = 0, lane = '',
+	role = CASE WHEN role IN `+inferredRoles+` THEN ? ELSE role END
+WHERE session = ? AND agent = ? AND origin = ?`, role, k.Session, k.Agent, s.Self()); err != nil {
+		return fmt.Errorf("unbind session: %w", err)
+	}
+	return nil
+}
+
 func LaneCursor(k PeerKey) string {
 	return "lane-" + k.String()
 }

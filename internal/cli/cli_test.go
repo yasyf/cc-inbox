@@ -200,6 +200,95 @@ func TestCodexSessionBindsADrive(t *testing.T) {
 	}
 }
 
+func TestDriveUseClearUnbindsAndAllowsPeerAddressedPost(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, name := range peers.IdentityEnv {
+		t.Setenv(name, "")
+	}
+	t.Setenv("CCI_AGENT_ID", "")
+	t.Setenv("CLAUDE_LONG_RUNNING_DRIVE", "")
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "bbbb2222-unbound-peer")
+	if _, err := run(t, "announce"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "cccc3333-bound-peer")
+	if _, err := run(t, "drive", "use", "drive-c", "--root"); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "aaaa1111-caller")
+	if out, err := run(t, "drive", "use", "demo", "--root"); err != nil || out != "session aaaa1111-caller -> demo\n" {
+		t.Fatalf("drive use = %q, %v", out, err)
+	}
+	if out, err := run(t, "me"); err != nil || !strings.Contains(out, "drive=demo") {
+		t.Fatalf("me while bound = %q, %v", out, err)
+	}
+	if _, err := run(t, "drive", "use", "--clear", "demo"); err == nil || !strings.Contains(err.Error(), "--clear takes no drive argument") {
+		t.Fatalf("drive use --clear demo = %v", err)
+	}
+	if _, err := run(t, "drive", "use", "--clear", "--root"); err == nil {
+		t.Fatal("drive use --clear --root succeeded")
+	}
+	if out, err := run(t, "drive", "use", "--clear"); err != nil || out != "session aaaa1111-caller unbound\n" {
+		t.Fatalf("drive use --clear = %q, %v", out, err)
+	}
+	if out, err := run(t, "me"); err != nil || strings.Contains(out, "drive=") || !strings.Contains(out, " session ") {
+		t.Fatalf("me after clear = %q, %v; want no drive and session role", out, err)
+	}
+	if _, err := run(t, "post", "--lane", "caller", "--kind", "note", "--text", "broadcast"); err == nil || !strings.Contains(err.Error(), "no drive") {
+		t.Fatalf("broadcast after clear = %v; want ErrNoDrive", err)
+	}
+
+	type posted struct {
+		Drive string   `json:"drive"`
+		Lane  string   `json:"lane"`
+		To    []string `json:"to"`
+	}
+	var rec posted
+	out, err := run(t, "post", "--lane", "caller", "--kind", "report", "--to", "peer:bbbb2222", "--text", "hello unbound", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &rec) != nil || rec.Drive != "peer" || rec.Lane != "caller" || !slices.Equal(rec.To, []string{"peer:bbbb2222-unbound-peer"}) {
+		t.Fatalf("peer post to unbound peer = %q, %v", out, err)
+	}
+	rec = posted{}
+	out, err = run(t, "post", "--lane", "caller", "--kind", "report", "--to", "peer:cccc3333", "--text", "hello bound", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &rec) != nil || rec.Drive != "drive-c" || rec.Lane != "caller" || !slices.Equal(rec.To, []string{"peer:cccc3333-bound-peer"}) {
+		t.Fatalf("peer post to bound peer = %q, %v", out, err)
+	}
+	if out, err := run(t, "me"); err != nil || strings.Contains(out, "drive=") || strings.Contains(out, "lane=") {
+		t.Fatalf("me after peer posts = %q, %v; want still unbound", out, err)
+	}
+
+	st, err := store.Open(context.Background(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heard, err := st.Query(context.Background(), store.PeerMail("bbbb2222-unbound-peer", store.Window{}).Filter())
+	if closeErr := st.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil || len(heard) != 1 || heard[0].Text != "hello unbound" {
+		t.Fatalf("unbound peer mail = %+v, %v", heard, err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "cccc3333-bound-peer")
+	if out, err := run(t, "tail", "--since", "0"); err != nil || !strings.Contains(out, "hello bound") {
+		t.Fatalf("bound peer tail = %q, %v", out, err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "aaaa1111-caller")
+	if out, err := run(t, "drive", "use", "--clear"); err != nil || out != "session aaaa1111-caller unbound\n" {
+		t.Fatalf("second drive use --clear = %q, %v", out, err)
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
+	if _, err := run(t, "drive", "use", "--clear"); err == nil || !strings.Contains(err.Error(), "neither CLAUDE_CODE_SESSION_ID nor CODEX_THREAD_ID is set") {
+		t.Fatalf("drive use --clear without a session = %v", err)
+	}
+}
+
 func TestGrepMatchesWholeRecordLines(t *testing.T) {
 	t.Setenv("CCI_HOME", t.TempDir())
 	inbox := filepath.Join(t.TempDir(), "deploy-go.md")
