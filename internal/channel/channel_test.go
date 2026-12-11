@@ -2064,12 +2064,12 @@ func TestAPeerMailChannelWakesOnClaimedArtifactsWithoutSubscribe(t *testing.T) {
 	}))
 	arrives(testutil.Post(t, st, store.Record{
 		Drive: "github", Lane: "ci", Kind: kinds.Github, Text: "check failed",
-		Refs:   store.Refs{PRs: []store.PR{{Owner: "o", Repo: "r", Number: 42}}},
+		Refs:   store.Refs{PRs: []store.PR{{Repo: "o/r", Number: 42}}},
 		Fields: store.Fields{Outcome: "failed"},
 	}))
 	arrives(testutil.Post(t, st, store.Record{
 		Drive: "trunk", Lane: "queue", Kind: kinds.Ejected, Text: "ejected",
-		Refs: store.Refs{PRs: []store.PR{{Owner: "o", Repo: "r", Number: 42}}},
+		Refs: store.Refs{PRs: []store.PR{{Repo: "o/r", Number: 42}}},
 	}))
 }
 
