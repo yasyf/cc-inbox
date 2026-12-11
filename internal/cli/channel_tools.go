@@ -179,8 +179,8 @@ func list(desc string) map[string]any {
 }
 
 var (
-	boundLaneProp = prop("string", "your lane (default: this window's)")
-	driveProp     = prop("string", "drive (default: this session's)")
+	boundLaneProp = prop("string", "your lane (default: window's)")
+	driveProp     = prop("string", "drive (default: session's)")
 )
 
 func recordProps() map[string]any {
