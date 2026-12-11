@@ -128,7 +128,7 @@ func (f *tailFlags) run(ctx context.Context, cmd *cobra.Command, st *store.Store
 }
 
 func (f *tailFlags) runMail(ctx context.Context, cmd *cobra.Command, st *store.Store, peer store.PeerKey) (bool, error) {
-	drive, err := resolveDrive(ctx, st, f.rf.drive)
+	drive, _, err := resolveDriveHints(ctx, st, f.rf.drive, driveHints{targets: []string{f.rf.to}})
 	if err != nil {
 		return false, err
 	}
@@ -165,7 +165,7 @@ func (f *tailFlags) runOpen(ctx context.Context, cmd *cobra.Command, st *store.S
 	if len(unsupported) > 0 {
 		return fmt.Errorf("--open does not support %s; it takes --to, --kind, --drive, --budget and --width", strings.Join(unsupported, ", "))
 	}
-	drive, err := resolveDrive(ctx, st, f.rf.drive)
+	drive, _, err := resolveDriveHints(ctx, st, f.rf.drive, driveHints{targets: []string{f.rf.to}})
 	if err != nil {
 		return err
 	}
@@ -175,10 +175,16 @@ func (f *tailFlags) runOpen(ctx context.Context, cmd *cobra.Command, st *store.S
 	}
 	lane := f.rf.to
 	if lane == "" {
-		if !bound || b.Drive != drive || b.Lane == "" {
+		switch {
+		case bound && b.Drive != drive:
 			return fmt.Errorf("--open needs --to <lane>: this thread is bound as no lane of %s", drive)
+		case bound && b.Lane != "":
+			lane = b.Lane
+		default:
+			if lane, err = threadLane(ctx, st); err != nil {
+				return err
+			}
 		}
-		lane = b.Lane
 	}
 	only, err := kinds.ParseAll(f.rf.kinds)
 	if err != nil {
@@ -427,7 +433,7 @@ func newFindCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if drive, err = resolveDrive(cmd.Context(), st, drive); err != nil {
+			if drive, _, err = resolveDriveHints(cmd.Context(), st, drive, driveHints{targets: []string{n.Lane()}}); err != nil {
 				return err
 			}
 			seq, err := st.ResolveNamed(cmd.Context(), n, drive, false)
@@ -600,12 +606,15 @@ func findOnHub(ctx context.Context, st *store.Store, drive, ref string, missing 
 	if err != nil {
 		return nil, store.Row{}, err
 	}
-	drive, err = resolveDrive(ctx, st, drive)
-	if errors.Is(err, store.ErrNoDrive) {
-		drive, err = relayDrive(configs, missing)
-	}
+	drive, ok, err := knownDrive(ctx, st, drive)
 	if err != nil {
 		return nil, store.Row{}, err
+	}
+	if !ok {
+		drive, err = relayDrive(configs, missing)
+		if err != nil {
+			return nil, store.Row{}, err
+		}
 	}
 	mesh := relay.Route(configs, drive)
 	i := slices.IndexFunc(configs, func(c relay.Config) bool { return c.Mesh == mesh })

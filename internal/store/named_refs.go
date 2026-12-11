@@ -66,6 +66,10 @@ type NamedRef struct {
 	lane   string
 }
 
+func (n NamedRef) Lane() string {
+	return n.lane
+}
+
 // IsNamedRef reports whether ref is an alias rather than a record number.
 func IsNamedRef(ref string) bool {
 	for _, p := range []string{"t:", "ccn:", "card:", "pr#", "last:"} {

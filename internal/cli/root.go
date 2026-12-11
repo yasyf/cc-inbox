@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -21,7 +23,9 @@ import (
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/node"
 	"github.com/yasyf/cc-inbox/internal/pacific"
+	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/relay"
+	"github.com/yasyf/cc-inbox/internal/steer"
 	"github.com/yasyf/cc-inbox/internal/store"
 	"github.com/yasyf/cc-inbox/internal/version"
 )
@@ -176,18 +180,235 @@ func configureStoreOwner(st *store.Store, home string) error {
 	return nil
 }
 
-func resolveDrive(ctx context.Context, st *store.Store, drive string) (string, error) {
+const defaultDrive = "default"
+
+type driveHints struct {
+	refs    []string
+	seqs    []int64
+	targets []string
+}
+
+func knownDrive(ctx context.Context, st *store.Store, drive string) (string, bool, error) {
 	if drive != "" {
-		return drive, nil
+		return drive, true, nil
 	}
 	bound, ok, err := sessionDrive(ctx, st)
 	if err != nil || ok {
-		return bound, err
+		return bound, ok, err
+	}
+	if self := SelfPeer(ctx); self.Session != "" && self.Agent == "" {
+		sub, ok, err := st.SessionSubscription(ctx, self.Session)
+		if err != nil {
+			return "", false, err
+		}
+		if ok && sub.Drive != "" {
+			return sub.Drive, true, nil
+		}
 	}
 	if d := getenv(ctx, driveEnv); d != "" {
-		return d, nil
+		return d, true, nil
 	}
-	return "", store.ErrNoDrive
+	return "", false, nil
+}
+
+func resolveDrive(ctx context.Context, st *store.Store, drive string) (string, error) {
+	d, _, err := resolveDriveHints(ctx, st, drive, driveHints{})
+	return d, err
+}
+
+func resolveDriveHints(ctx context.Context, st *store.Store, drive string, hints driveHints) (string, bool, error) {
+	if d, ok, err := knownDrive(ctx, st, drive); err != nil || ok {
+		return d, false, err
+	}
+	if d, err := driveFromRecords(ctx, st, hints.refs, hints.seqs); err != nil || d != "" {
+		return d, true, err
+	}
+	targets := make([]string, 0, len(hints.targets)+len(hints.refs))
+	targets = append(targets, hints.targets...)
+	for _, ref := range hints.refs {
+		if !store.IsNamedRef(ref) {
+			continue
+		}
+		if n, err := store.ParseNamedRef(ref); err == nil && n.Lane() != "" {
+			targets = append(targets, n.Lane())
+		}
+	}
+	if d, err := driveFromTargets(ctx, st, targets); err != nil || d != "" {
+		return d, true, err
+	}
+	if d, err := driveFromPeerMail(ctx, st); err != nil || d != "" {
+		return d, true, err
+	}
+	drives, err := st.Drives(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if len(drives) == 1 {
+		return drives[0].Drive, true, nil
+	}
+	return defaultDrive, true, nil
+}
+
+func driveFromRecords(ctx context.Context, st *store.Store, refs []string, seqs []int64) (string, error) {
+	all := make([]int64, 0, len(seqs)+len(refs))
+	all = append(all, seqs...)
+	for _, ref := range refs {
+		if ref == "" || store.IsNamedRef(ref) {
+			continue
+		}
+		seq, err := st.Resolve(ctx, ref)
+		if err != nil {
+			continue
+		}
+		all = append(all, seq)
+	}
+	for _, seq := range all {
+		if seq <= 0 {
+			continue
+		}
+		r, err := st.Get(ctx, seq)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if r.Drive != "" {
+			return r.Drive, nil
+		}
+	}
+	return "", nil
+}
+
+func driveFromTargets(ctx context.Context, st *store.Store, targets []string) (string, error) {
+	lanes := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if t == "" {
+			continue
+		}
+		if target, ok := strings.CutPrefix(t, "peer:"); ok {
+			d, err := peerDrive(ctx, st, target)
+			if err != nil || d != "" {
+				return d, err
+			}
+			continue
+		}
+		if lane, d, ok := strings.Cut(t, "@"); ok {
+			if lane != "" && d != "" && !strings.Contains(d, "@") {
+				return d, nil
+			}
+			continue
+		}
+		if store.RootName(t) || t == "owner" || t == "all" || steer.IsFullCloudAgentID(t) {
+			continue
+		}
+		if !slices.Contains(lanes, t) {
+			lanes = append(lanes, t)
+		}
+	}
+	if len(lanes) == 0 {
+		return "", nil
+	}
+	reading, err := laneDrives(ctx, st, lanes)
+	if err != nil {
+		return "", err
+	}
+	for _, lane := range lanes {
+		if ds := reading[lane]; len(ds) == 1 {
+			return ds[0], nil
+		}
+	}
+	for _, lane := range lanes {
+		if len(reading[lane]) > 1 {
+			continue
+		}
+		rows, err := st.LanePeers(ctx, []string{lane})
+		if err != nil {
+			return "", err
+		}
+		if d := uniquePeerDrive(rows); d != "" {
+			return d, nil
+		}
+		if d, err := st.LaneDrive(ctx, lane); err != nil || d != "" {
+			return d, err
+		}
+	}
+	return "", nil
+}
+
+func uniquePeerDrive(rows []store.Peer) string {
+	var drive string
+	for _, p := range rows {
+		if p.Drive == "" {
+			continue
+		}
+		if drive != "" && drive != p.Drive {
+			return ""
+		}
+		drive = p.Drive
+	}
+	return drive
+}
+
+func peerDrive(ctx context.Context, st *store.Store, target string) (string, error) {
+	origin, rest := store.SplitPeer(target)
+	if origin == "" || origin == st.Self() {
+		origin = peers.LocalOrigin
+	}
+	session, agent, _ := strings.Cut(rest, "/")
+	find := func(f peers.Filter) ([]peers.View, error) {
+		views, err := peers.Resolve(ctx, st, f)
+		if err != nil || len(views) > 0 {
+			return views, err
+		}
+		f.All = true
+		return peers.Resolve(ctx, st, f)
+	}
+	views, err := find(peers.Filter{Origin: origin, Session: session, Agent: agent, Root: agent == ""})
+	if err != nil {
+		return "", err
+	}
+	if len(views) == 0 && origin == peers.LocalOrigin && agent == "" && steer.IsFullCloudAgentID(session) {
+		if views, err = find(peers.Filter{Session: session, Root: true}); err != nil {
+			return "", err
+		}
+	}
+	if len(views) == 0 {
+		if views, err = find(peers.Filter{Origin: origin, Name: session, Root: true}); err != nil {
+			return "", err
+		}
+		if len(views) == 1 && agent != "" {
+			if views, err = find(peers.Filter{Origin: origin, Session: views[0].Session, Agent: agent}); err != nil {
+				return "", err
+			}
+		}
+	}
+	if self := SelfPeer(ctx); len(views) == 0 && origin == peers.LocalOrigin && self.Session != "" {
+		if views, err = find(peers.Filter{Origin: origin, Session: self.Session, Agent: rest}); err != nil {
+			return "", err
+		}
+	}
+	if len(views) == 1 {
+		return views[0].Drive, nil
+	}
+	return "", nil
+}
+
+func driveFromPeerMail(ctx context.Context, st *store.Store) (string, error) {
+	self := SelfPeer(ctx)
+	if self.Session == "" {
+		return "", nil
+	}
+	recs, err := st.Query(ctx, store.Filter{
+		Peer:           self.String(),
+		Descending:     true,
+		Limit:          1,
+		IncludeExpired: true,
+	})
+	if err != nil || len(recs) == 0 {
+		return "", err
+	}
+	return recs[0].Drive, nil
 }
 
 func sessionDrive(ctx context.Context, st *store.Store) (string, bool, error) {
@@ -275,7 +496,15 @@ func (f *readFlags) filter(ctx context.Context, st *store.Store) (store.Filter, 
 }
 
 func (f *readFlags) filterPeer(ctx context.Context, st *store.Store, peer store.PeerKey) (store.Filter, error) {
-	drive, err := resolveDrive(ctx, st, f.drive)
+	targets := make([]string, 0, len(f.lanes)+2)
+	targets = append(targets, f.lanes...)
+	if f.to != "" {
+		targets = append(targets, f.to)
+	}
+	if f.reader != "" {
+		targets = append(targets, f.reader)
+	}
+	drive, _, err := resolveDriveHints(ctx, st, f.drive, driveHints{targets: targets})
 	if err != nil {
 		return store.Filter{}, err
 	}

@@ -91,6 +91,55 @@ func (s *Store) LaneRegistered(ctx context.Context, drive, lane string) (bool, e
 	return !launches, nil
 }
 
+func (s *Store) LaneDrive(ctx context.Context, lane string) (string, error) {
+	drives, err := s.Drives(ctx)
+	if err != nil {
+		return "", err
+	}
+	var matched string
+	for _, d := range drives {
+		has, err := s.driveHasLane(ctx, d.Drive, lane)
+		if err != nil {
+			return "", err
+		}
+		if has {
+			if matched != "" {
+				return "", nil
+			}
+			matched = d.Drive
+		}
+	}
+	return matched, nil
+}
+
+func (s *Store) driveHasLane(ctx context.Context, drive, lane string) (bool, error) {
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM records WHERE drive = ? AND lane = ?)", drive, lane).Scan(&exists); err != nil {
+		return false, fmt.Errorf("read drive of lane %s: %w", lane, err)
+	}
+	if exists {
+		return true, nil
+	}
+	if _, found, err := s.LaneSpawn(ctx, drive, lane); err != nil || found {
+		return found, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT lane FROM records WHERE drive = ? AND lane >= ? AND lane < ?", drive, lane+"-", lane+".")
+	if err != nil {
+		return false, fmt.Errorf("read drive of lane %s: %w", lane, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var found string
+		if err := rows.Scan(&found); err != nil {
+			return false, fmt.Errorf("scan lane on %s: %w", drive, err)
+		}
+		if AnswersTo(found, lane) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 // Escalation names who hears a lane's blocker when no one chose: the lane's
 // owner, or root when it has none.
 func (s *Store) Escalation(ctx context.Context, drive, lane string) ([]string, error) {

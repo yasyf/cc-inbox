@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -180,7 +179,6 @@ func list(desc string) map[string]any {
 }
 
 var (
-	laneProp      = prop("string", "your lane")
 	boundLaneProp = prop("string", "your lane (default: this window's)")
 	driveProp     = prop("string", "drive (default: this session's)")
 )
@@ -424,8 +422,8 @@ func inboxTool() mcp.Tool {
 	return mcp.Tool{
 		Name:        "inbox",
 		Description: "Records new since your last inbox call, the first covering two hours: addressed to you whole, subscribed broadcasts cut to 160 chars.",
-		InputSchema: schema([]string{"lane"}, map[string]any{
-			"lane":   laneProp,
+		InputSchema: schema(nil, map[string]any{
+			"lane":   boundLaneProp,
 			"drive":  driveProp,
 			"budget": prop("integer", "bytes (default 4000)"),
 			"kinds":  list("only these kinds of broadcasts"),
@@ -447,21 +445,27 @@ func inboxTool() mcp.Tool {
 				return err.Error(), true
 			}
 			defer release()
-			drive, err := resolveDrive(ctx, st, in.Drive)
+			lane := in.Lane
+			if lane == "" {
+				if lane, err = threadLane(ctx, st); err != nil {
+					return err.Error(), true
+				}
+			}
+			drive, _, err := resolveDriveHints(ctx, st, in.Drive, driveHints{targets: []string{lane}})
 			if err != nil {
 				return err.Error(), true
 			}
-			cursor := store.InboxCursor(in.Lane)
+			cursor := store.InboxCursor(lane)
 			since := inboxFirstRead
 			if seq, ok, err := st.Cursor(ctx, cursor, drive); err != nil {
 				return err.Error(), true
 			} else if ok {
 				since = strconv.FormatInt(seq, 10)
 			}
-			args := []string{"tail", "--json", "--drive=" + drive, "--reader=" + in.Lane, "--since=" + since, "--budget=" + strconv.Itoa(jsonPerLineByte*cmp.Or(in.Budget, inboxBudget))}
+			args := []string{"tail", "--json", "--drive=" + drive, "--reader=" + lane, "--since=" + since, "--budget=" + strconv.Itoa(jsonPerLineByte*cmp.Or(in.Budget, inboxBudget))}
 			args = appendEach(args, "--kind", in.Kinds)
 			args = appendEach(args, "--mute-kinds", in.Mute)
-			text, last, isErr := renderWire(ctx, in.Lane, broadcastWidth, args)
+			text, last, isErr := renderWire(ctx, lane, broadcastWidth, args)
 			if isErr || last == 0 {
 				return text, isErr
 			}
@@ -598,7 +602,7 @@ func closeTool() mcp.Tool {
 }
 
 func closedWriters(ctx context.Context, st *store.Store, drive, lane string, kind kinds.Kind, refs []string) ([]string, error) {
-	drive, err := resolveDrive(ctx, st, drive)
+	drive, _, err := resolveDriveHints(ctx, st, drive, driveHints{refs: refs, targets: []string{lane}})
 	if err != nil {
 		return nil, err
 	}
@@ -645,9 +649,9 @@ func whoTool() mcp.Tool {
 				if err != nil {
 					return err.Error(), true
 				}
-				drive, err = resolveDrive(ctx, st, "")
+				drive, _, err = knownDrive(ctx, st, "")
 				release()
-				if err != nil && !errors.Is(err, store.ErrNoDrive) {
+				if err != nil {
 					return err.Error(), true
 				}
 			}

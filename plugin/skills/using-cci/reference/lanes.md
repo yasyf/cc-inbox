@@ -113,8 +113,9 @@ explicit lane wins over the one a post without `--drive` or a name gave the
 thread, so a bridge window that once posted `--lane root` and subscribes as
 `--reader owner-relay` hears and owes only owner-relay's records. Claiming a
 lane another live thread holds and never stood down is refused, as a second
-binder's post is. A post never defaults to `root`: the root passes `--lane root`,
-and an unnamed thread bound to no lane is refused.
+binder's post is. An unbound thread defaults its lane to `root` and resolves
+its drive from the record answered, the lane addressed, its peer mail, the sole
+drive, or `default`, without binding the thread.
 
 Once a thread is bound to its lane, every record addressed to the lane arrives
 as hook context after the next tool call, including records posted since the
