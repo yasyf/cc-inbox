@@ -904,7 +904,7 @@ func TestAnnounceMeWho(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfg, "sessions", "5.json"), []byte(`{"pid":5,"sessionId":"bbbb4444-5555-6666","cwd":"/w/sole","startedAt":1,"messagingSocketPath":"/tmp/cc-socks/5.sock","name":"sole-51","status":"busy","statusUpdatedAt":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := run(t, "me"); err == nil || !strings.Contains(err.Error(), "not in the registry") {
+	if out, err := run(t, "me"); err != nil || !strings.Contains(out, "session=aaaa1111") {
 		t.Fatalf("me before announce = %q, %v", out, err)
 	}
 	if _, err := run(t, "drive", "use", "release-v3", "--root"); err != nil {
@@ -1556,6 +1556,89 @@ func TestClaimForALaneTiesTheLanesSession(t *testing.T) {
 	}
 	if out, err := run(t, "unclaim", "--for", "walker@drive-b", "--build", "8748", "--rel", "started"); err != nil || out != "started build:8748 removed\n" {
 		t.Fatalf("unclaim --for = %q, %v", out, err)
+	}
+}
+
+func TestClaimForDerivesDriveWithoutAtSign(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, name := range peers.IdentityEnv {
+		t.Setenv(name, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CCI_AGENT_ID", "")
+	t.Setenv("CLAUDE_LONG_RUNNING_DRIVE", "")
+	ctx := context.Background()
+	st, err := store.Open(ctx, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []struct{ session, agent, drive, lane string }{
+		{"aaaa1111-sole", "asole", "drive-a", "sole-lane"},
+		{"bbbb2222-shared", "ashared", "drive-b", "shared"},
+		{"cccc3333-shared", "ashared", "drive-c", "shared"},
+	} {
+		k := store.PeerKey{Session: b.session, Agent: b.agent}
+		if err := st.BindLane(ctx, k, b.drive, b.lane, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Announce(ctx, store.Peer{Session: k.Session, Agent: k.Agent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.BindLane(ctx, store.PeerKey{Session: "dddd4444-ended"}, "drive-b", "ended-lane", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Bind(ctx, store.PeerKey{Session: "eeee5555-root"}, "drive-b", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []store.Peer{
+		{Session: "eeee5555-root"},
+		{Session: "eeee5555-root", Agent: "ateammate-1", AgentName: "teammate-1"},
+	} {
+		if _, err := st.Announce(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := run(t, "claim", "--for", "sole-lane", "--build", "1001", "--rel", "started"); err != nil || out != "started build:1001\n" {
+		t.Fatalf("claim --for sole-lane without @drive = %q, %v", out, err)
+	}
+	if out, err := run(t, "who", "--all", "--json", "--build", "1001"); err != nil || !strings.Contains(out, `"session":"aaaa1111-sole"`) {
+		t.Fatalf("who --build 1001 = %q, %v", out, err)
+	}
+	if out, err := run(t, "unclaim", "--for", "sole-lane", "--build", "1001", "--rel", "started"); err != nil || out != "started build:1001 removed\n" {
+		t.Fatalf("unclaim --for sole-lane without @drive = %q, %v", out, err)
+	}
+
+	if out, err := run(t, "claim", "--for", "ended-lane", "--build", "1002", "--rel", "started"); err != nil || out != "started build:1002\n" {
+		t.Fatalf("claim --for ended-lane without @drive = %q, %v", out, err)
+	}
+	if out, err := run(t, "who", "--all", "--json", "--build", "1002"); err != nil || !strings.Contains(out, `"session":"dddd4444-ended"`) {
+		t.Fatalf("who --build 1002 = %q, %v", out, err)
+	}
+
+	if out, err := run(t, "claim", "--for", "teammate-1", "--pr", "owner/repo#77"); err != nil || out != "owns pr:owner/repo#77\n" {
+		t.Fatalf("claim --for teammate-1 without @drive = %q, %v", out, err)
+	}
+	if out, err := run(t, "who", "--drive", "drive-b", "--lane", "teammate-1", "--json"); err != nil || !strings.Contains(out, `"agent":"ateammate-1"`) {
+		t.Fatalf("who --lane teammate-1 = %q, %v", out, err)
+	}
+
+	if _, err := run(t, "claim", "--for", "shared", "--build", "1003"); err == nil || !strings.Contains(err.Error(), "drive-b, drive-c") {
+		t.Fatalf("claim --for shared with no caller drive = %v; want multi-drive ambiguity", err)
+	}
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "eeee5555-root")
+	if out, err := run(t, "claim", "--for", "shared", "--build", "1003", "--rel", "started"); err != nil || out != "started build:1003\n" {
+		t.Fatalf("claim --for shared from drive-b session = %q, %v", out, err)
+	}
+	if out, err := run(t, "who", "--all", "--json", "--build", "1003"); err != nil || !strings.Contains(out, `"session":"bbbb2222-shared"`) || strings.Contains(out, "cccc3333-shared") {
+		t.Fatalf("who --build 1003 = %q, %v", out, err)
 	}
 }
 

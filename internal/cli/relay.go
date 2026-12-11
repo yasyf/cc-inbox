@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -485,11 +486,15 @@ func newRelaySyncCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(nodes) != 1 {
-				return errors.New("pass --mesh: this node joined more than one mesh")
+			if drive, err = resolveRelayDrive(cmd.Context(), st, nodes, drive); err != nil {
+				return err
 			}
-			nodes[0].Progress = cmd.ErrOrStderr()
-			a, err := nodes[0].Sync(cmd.Context(), drive)
+			n, err := selectRelayNode(nodes, drive)
+			if err != nil {
+				return err
+			}
+			n.Progress = cmd.ErrOrStderr()
+			a, err := n.Sync(cmd.Context(), drive)
 			if err != nil {
 				return err
 			}
@@ -497,14 +502,13 @@ func newRelaySyncCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(a)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %d new, %d duplicate, %d held, %d released\n",
-				nodes[0].Config.Mesh, drive, a.Inserted, a.Duplicate, a.Buffered, a.Released)
+				n.Config.Mesh, drive, a.Inserted, a.Duplicate, a.Buffered, a.Released)
 			return err
 		}),
 	}
-	cmd.Flags().StringVar(&mesh, "mesh", "", "mesh to read (default: the only joined mesh)")
-	cmd.Flags().StringVar(&drive, "drive", "", "drive to backfill")
+	cmd.Flags().StringVar(&mesh, "mesh", "", "mesh to read (default: the only joined mesh or the mesh carrying --drive)")
+	cmd.Flags().StringVar(&drive, "drive", "", "drive to backfill (default: resolved from this session or relay routes)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the apply counts as JSON")
-	_ = cmd.MarkFlagRequired("drive")
 	return cmd
 }
 
@@ -515,6 +519,10 @@ func newRelayExportCmd() *cobra.Command {
 		Short: "Write a drive's records to stdout as gzipped JSON lines, for cci relay seed on a new node",
 		Args:  cobra.NoArgs,
 		RunE: withStore(func(cmd *cobra.Command, st *store.Store, _ []string) error {
+			var err error
+			if drive, err = resolveDrive(cmd.Context(), st, drive); err != nil {
+				return err
+			}
 			seq, from, err := parseSince(cmd.Context(), st, since)
 			if err != nil {
 				return err
@@ -525,10 +533,9 @@ func newRelayExportCmd() *cobra.Command {
 			return relay.ExportDrive(cmd.Context(), st, drive, from, lane, cmd.OutOrStdout())
 		}),
 	}
-	cmd.Flags().StringVar(&drive, "drive", "", "drive to export")
+	cmd.Flags().StringVar(&drive, "drive", "", "drive to export (default: resolved from this session)")
 	cmd.Flags().StringVar(&since, "since", "", "write only what this store took from the first record written at or after this time: a duration (30m, 5d), a Pacific clock time (9:00 AM), a date (2026-10-26) or an RFC3339 time")
 	cmd.Flags().StringVar(&lane, "lane", "", "also write, at any age, every record posted by or addressed to this lane, the stem it answers under, or any numbered lane of that stem, so a successor's node holds its predecessors' records")
-	_ = cmd.MarkFlagRequired("drive")
 	return cmd
 }
 
@@ -544,22 +551,66 @@ func newRelaySeedCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(nodes) != 1 {
-				return errors.New("pass --mesh: this node joined more than one mesh")
+			if drive, err = resolveRelayDrive(cmd.Context(), st, nodes, drive); err != nil {
+				return err
 			}
-			nodes[0].Progress = cmd.ErrOrStderr()
-			a, err := nodes[0].Seed(cmd.Context(), drive, cmd.InOrStdin())
+			n, err := selectRelayNode(nodes, drive)
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %d new, %d duplicate, %d held, %d released\n", nodes[0].Config.Mesh, drive, a.Inserted, a.Duplicate, a.Buffered, a.Released)
+			n.Progress = cmd.ErrOrStderr()
+			a, err := n.Seed(cmd.Context(), drive, cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %d new, %d duplicate, %d held, %d released\n", n.Config.Mesh, drive, a.Inserted, a.Duplicate, a.Buffered, a.Released)
 			return err
 		}),
 	}
-	cmd.Flags().StringVar(&mesh, "mesh", "", "mesh to seed (default: the only joined mesh)")
-	cmd.Flags().StringVar(&drive, "drive", "", "drive to seed")
-	_ = cmd.MarkFlagRequired("drive")
+	cmd.Flags().StringVar(&mesh, "mesh", "", "mesh to seed (default: the only joined mesh or the mesh carrying --drive)")
+	cmd.Flags().StringVar(&drive, "drive", "", "drive to seed (default: resolved from this session or relay routes)")
 	return cmd
+}
+
+func resolveRelayDrive(ctx context.Context, st *store.Store, nodes []*relay.Node, flag string) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	if d, err := sessionDrive(ctx, st); err != nil || d != "" {
+		return d, err
+	}
+	configs := make([]relay.Config, len(nodes))
+	for i, n := range nodes {
+		configs[i] = n.Config
+	}
+	errUnconfigured := errors.New("no relay drive")
+	if d, err := relayDrive(configs, errUnconfigured); err == nil {
+		return d, nil
+	} else if !errors.Is(err, errUnconfigured) {
+		return "", err
+	}
+	return resolveDrive(ctx, st, "")
+}
+
+func selectRelayNode(nodes []*relay.Node, drive string) (*relay.Node, error) {
+	if len(nodes) == 1 {
+		return nodes[0], nil
+	}
+	var explicit, catchAll []*relay.Node
+	for _, n := range nodes {
+		if n.Config.Carries(drive) {
+			explicit = append(explicit, n)
+		} else if len(n.Config.Routes) == 0 {
+			catchAll = append(catchAll, n)
+		}
+	}
+	if len(explicit) == 1 {
+		return explicit[0], nil
+	}
+	if len(explicit) == 0 && len(catchAll) == 1 {
+		return catchAll[0], nil
+	}
+	return nil, errors.New("pass --mesh: this node joined more than one mesh")
 }
 
 func newRelayRotateCmd() *cobra.Command {
