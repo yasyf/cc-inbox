@@ -1815,8 +1815,8 @@ func TestAnIdleSessionThatNeverHearsATagPostsDisconnectToCommunicatorAndRoot(t *
 	st, clock := newStore(t)
 	now = clock.Now
 	t.Cleanup(func() { now = time.Now })
-	sub := store.Subscription{Session: "s1", Window: window, Drive: "d", Reader: "chain-unheld-staging", Cursor: "channel-s1"}
-	if _, err := st.Subscribe(ctx, sub); err != nil {
+	sub, err := st.Subscribe(ctx, store.Subscription{Session: "s1", Window: window, Drive: "d", Reader: "chain-unheld-staging", Cursor: "channel-s1"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := transcribe(ctx, turnEnd(clock.Now()), jsonLine(map[string]any{"type": "last-prompt", "lastPrompt": "wait"})); err != nil {
@@ -1857,8 +1857,8 @@ func TestABusySessionDoesNotTriggerIdleDeafnessUntilItsTurnEnds(t *testing.T) {
 	st, clock := newStore(t)
 	now = clock.Now
 	t.Cleanup(func() { now = time.Now })
-	sub := store.Subscription{Session: "s1", Window: window, Drive: "d", Reader: "worker", Cursor: "channel-s1"}
-	if _, err := st.Subscribe(ctx, sub); err != nil {
+	sub, err := st.Subscribe(ctx, store.Subscription{Session: "s1", Window: window, Drive: "d", Reader: "worker", Cursor: "channel-s1"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := transcribe(ctx, turnEnd(clock.Now()), toolResult(clock.Now(), false)); err != nil {
@@ -2127,8 +2127,8 @@ func backgroundSession(t *testing.T, st *store.Store, w store.Window, session, j
 	if err := os.WriteFile(filepath.Join(jobDir, "state.json"), []byte(`{"state":"done"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sub := store.Subscription{Session: session, Window: w, Drive: "d", Reader: reader, Cursor: "channel-" + session}
-	if _, err := st.Subscribe(context.Background(), sub); err != nil {
+	sub, err := st.Subscribe(context.Background(), store.Subscription{Session: session, Window: w, Drive: "d", Reader: reader, Cursor: "channel-" + session})
+	if err != nil {
 		t.Fatal(err)
 	}
 	return sub
