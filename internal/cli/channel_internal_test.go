@@ -179,7 +179,8 @@ func TestSubscribeRefusesUnchanneledWindowAndAcceptsBgSpareWithChannel(t *testin
 			},
 			st: st,
 		})
-		return out.String(), cmd.ExecuteContext(ctx)
+		err := cmd.ExecuteContext(ctx)
+		return out.String(), err
 	}
 
 	if _, err := runAs("subscribe", "--drive", "release", "--reader", "chain-unheld-staging", "--kind", "release"); err == nil {
@@ -288,7 +289,8 @@ func TestClaimWakeWorksWithPeerMailOrChanneledWindowWithoutSubscribe(t *testing.
 			},
 			st: st,
 		})
-		return out.String(), cmd.ExecuteContext(ctx)
+		err := cmd.ExecuteContext(ctx)
+		return out.String(), err
 	}
 
 	window, err := windowOf(session)
