@@ -52,7 +52,7 @@ func DefaultBatch(reader string) []kinds.Kind {
 }
 
 // PeerMail is the subscription SessionStart gives a session that has none:
-// the records addressed to peer:<session> from every drive, and nothing else.
+// the records addressed to peer:<session> and its claims from every drive.
 func PeerMail(session string, w Window) Subscription {
 	return Subscription{Session: session, Window: w, Cursor: "channel-" + session}
 }
@@ -64,14 +64,9 @@ func (s Subscription) PeerOnly() bool {
 // Filter selects what the channel delivers on arrival: every record addressed
 // to the reader but those of a batch kind, other lanes' broadcasts of its
 // kinds (other than applied release records) but those it mutes, and the
-// records its session's pull-request, build and stack claims route to it. A
-// peer-only subscription selects its peer mail alone.
+// records its session's pull-request, build and stack claims route to it.
 func (s Subscription) Filter() Filter {
-	f := Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat, QuietApplied: true}
-	if s.PeerOnly() {
-		f.ClaimedBy = ""
-	}
-	return f
+	return Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat, QuietApplied: true}
 }
 
 // BatchFilter selects what the channel delivers together, never on arrival:

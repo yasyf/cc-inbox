@@ -316,6 +316,11 @@ func TestASessionHearsWhatHappensToThePullRequestsAndBuildsItClaims(t *testing.T
 	t.Run("no claim", func(t *testing.T) { heard(t, filter("none")) })
 	t.Run("a release build claimed by number", func(t *testing.T) { heard(t, filter("number"), held, converged) })
 	t.Run("a release build claimed by URL", func(t *testing.T) { heard(t, filter("url"), held, converged) })
+	t.Run("a peer-only subscription routes claimed pull requests and builds", func(t *testing.T) {
+		heard(t, store.PeerMail("repo", store.Window{PID: 1, Started: 1}).Filter(), ours, landed, merged, passed, status)
+		heard(t, store.PeerMail("number", store.Window{PID: 1, Started: 1}).Filter(), held, converged)
+		heard(t, store.PeerMail("none", store.Window{PID: 1, Started: 1}).Filter())
+	})
 	t.Run("a followed queue", func(t *testing.T) {
 		heard(t, filter("none", store.Follow{Drive: "trunk", Kinds: []kinds.Kind{kinds.Queue}}), queued, landed)
 	})
@@ -462,6 +467,11 @@ func TestAReleaseStackClaimAndQuietAppliedBroadcast(t *testing.T) {
 	})
 	t.Run("peer addressing delivers applied", func(t *testing.T) {
 		heard(t, store.Subscription{Session: "peer-sess", Drive: "d", Reader: "worker"}.Filter(), appliedToPeer)
+	})
+	t.Run("a peer-only subscription hears claimed stacks, builds and peer mail", func(t *testing.T) {
+		heard(t, store.PeerMail("stack-waiter", store.Window{PID: 1, Started: 1}).Filter(), appliedStack, convergedStack)
+		heard(t, store.PeerMail("build-waiter", store.Window{PID: 1, Started: 1}).Filter(), appliedStack)
+		heard(t, store.PeerMail("peer-sess", store.Window{PID: 1, Started: 1}).Filter(), appliedToPeer)
 	})
 	t.Run("plain tail filter still returns applied releases", func(t *testing.T) {
 		heard(t, store.Filter{Drive: "release", Kinds: []kinds.Kind{kinds.Release}},

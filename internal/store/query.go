@@ -620,7 +620,7 @@ UNION ALL SELECT (SELECT MIN(lane) FROM records WHERE drive = ?1 AND lane > name
 }
 
 func (s *Store) query(ctx context.Context, f Filter, projection string) ([]Record, error) {
-	if f.Drive == "" && f.Peer == "" {
+	if f.Drive == "" && f.Peer == "" && f.ClaimedBy == "" {
 		return nil, ErrNoDrive
 	}
 	f, err := s.aliased(ctx, f)

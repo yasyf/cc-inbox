@@ -2003,6 +2003,76 @@ func TestAPeerMailChannelCarriesPeerRecordsFromEveryDriveAndALaneSubscriptionRep
 	arrives(testutil.Post(t, st, store.Record{Drive: "d", Lane: "desk", Kind: kinds.Go, Text: "go for api", To: []string{"api"}}))
 }
 
+func TestAPeerMailChannelWakesOnClaimedArtifactsWithoutSubscribe(t *testing.T) {
+	st, _ := newStore(t)
+	ctx, stop := context.WithCancel(context.Background())
+	head, err := st.MaxSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Subscribe(ctx, store.PeerMail("s1", window)); err != nil {
+		t.Fatal(err)
+	}
+	seqs := make(chan string, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Stream(ctx, st, window, true, &head, nil, func(_ string, params any) error {
+			if err := hears(ctx, params); err != nil {
+				return err
+			}
+			seqs <- params.(map[string]any)["meta"].(map[string]string)["seq"]
+			return nil
+		})
+	}()
+	defer func() { stop(); <-done }()
+	arrives := func(want store.Record) {
+		t.Helper()
+		select {
+		case got := <-seqs:
+			if got != fmt.Sprint(want.Seq) {
+				t.Fatalf("channel delivered #%s, want #%d %q", got, want.Seq, want.Text)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("channel never delivered #%d %q", want.Seq, want.Text)
+		}
+	}
+	for _, c := range []store.Claim{
+		{Session: "s1", Rel: "watches", Kind: "stack", Key: "sandsql/plat-usw2-staging"},
+		{Session: "s1", Rel: "started", Kind: "build", Key: "20001"},
+		{Session: "s1", Rel: "owns", Kind: "pr", Key: "o/r#42"},
+	} {
+		if _, err := st.Claim(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testutil.Post(t, st, store.Record{Drive: "d", Lane: "api", Kind: kinds.State, Text: "unrelated broadcast"})
+	testutil.Post(t, st, store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "other stack applied",
+		Refs:   store.Refs{Stacks: []string{"other/plat-usw2-staging"}},
+		Fields: store.Fields{Outcome: "applied"},
+	})
+	arrives(testutil.Post(t, st, store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "sandsql applied",
+		Refs:   store.Refs{Stacks: []string{"sandsql/plat-usw2-staging"}},
+		Fields: store.Fields{Outcome: "applied"},
+	}))
+	arrives(testutil.Post(t, st, store.Record{
+		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "build converged",
+		Refs:   store.Refs{Builds: []string{"https://buildkite.com/forge/release/builds/20001"}},
+		Fields: store.Fields{Outcome: "converged"},
+	}))
+	arrives(testutil.Post(t, st, store.Record{
+		Drive: "github", Lane: "ci", Kind: kinds.Github, Text: "check failed",
+		Refs:   store.Refs{PRs: []store.PR{{Owner: "o", Repo: "r", Number: 42}}},
+		Fields: store.Fields{Outcome: "failed"},
+	}))
+	arrives(testutil.Post(t, st, store.Record{
+		Drive: "trunk", Lane: "queue", Kind: kinds.Ejected, Text: "ejected",
+		Refs: store.Refs{PRs: []store.PR{{Owner: "o", Repo: "r", Number: 42}}},
+	}))
+}
+
 func liveWindow(t *testing.T) store.Window {
 	t.Helper()
 	p, err := process.NewProcess(int32(os.Getpid())) //nolint:gosec // G115: OS pids fit in int32.

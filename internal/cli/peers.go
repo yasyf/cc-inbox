@@ -509,7 +509,7 @@ func (c *claimFlags) register(cmd *cobra.Command) {
 	fl.StringSliceVar(&c.targets, "target", nil, "release targets (repeatable)")
 	fl.StringSliceVar(&c.systems, "subsystem", nil, "subsystems such as sandsql (repeatable)")
 	fl.StringSliceVar(&c.refs, "ref", nil, "any other <kind>:<key> (repeatable)")
-	fl.BoolVar(&c.wake, "wake", false, "exit non-zero when the claiming session has no channel subscription, the only route by which a claimed artifact's records wake it; the claims stay")
+	fl.BoolVar(&c.wake, "wake", false, "exit non-zero when no cci channel can wake the claiming session on its claims; creates a peer-mail channel subscription when the window has --channels plugin:cc-inbox@cc-inbox and none yet; the claims stay")
 }
 
 func (c *claimFlags) holder(ctx context.Context, st *store.Store) (store.PeerKey, error) {
@@ -666,26 +666,51 @@ func newClaimCmd() *cobra.Command {
 			if err != nil || !cf.wake {
 				return err
 			}
-			sub, subscribed, err := st.SessionSubscription(cmd.Context(), holder.Session)
-			if err != nil {
-				return err
-			}
-			if subscribed && !sub.PeerOnly() {
-				if (harness.Procs{}).Alive(sub.Window.PID, sub.Window.Started) && !channelsOn(cmd.Context(), sub.Window.PID) {
-					return fmt.Errorf("session %s has no working channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox and run `cci subscribe`, or wait with a Monitor over `cci watch`", holder.Session, sub.Window.PID)
-				}
-				return nil
-			}
-			if cf.forLane == "" {
-				if window, werr := thisWindow(cmd.Context()); werr == nil && !channelsOn(cmd.Context(), window.PID) {
-					return fmt.Errorf("session %s has no channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox and run `cci subscribe`, or wait with a Monitor over `cci watch`", holder.Session, window.PID)
-				}
-			}
-			return fmt.Errorf("session %s has no channel subscription, so these claims wake nothing: run `cci subscribe --drive <drive> --reader <lane>` in that session", holder.Session)
+			return ensureWakeSubscription(cmd.Context(), st, holder, cf.forLane)
 		}),
 	}
 	cf.register(cmd)
 	return cmd
+}
+
+func ensureWakeSubscription(ctx context.Context, st *store.Store, holder store.PeerKey, forLane string) error {
+	sub, subscribed, err := st.SessionSubscription(ctx, holder.Session)
+	if err != nil {
+		return err
+	}
+	if subscribed {
+		if (harness.Procs{}).Alive(sub.Window.PID, sub.Window.Started) && !channelsOn(ctx, sub.Window.PID) {
+			return fmt.Errorf("session %s has no working channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session, sub.Window.PID)
+		}
+		if !sub.PeerOnly() || forLane != "" {
+			return nil
+		}
+		window, werr := thisWindow(ctx)
+		if werr != nil || window == sub.Window {
+			return nil
+		}
+		if !channelsOn(ctx, window.PID) {
+			return fmt.Errorf("session %s has no channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session, window.PID)
+		}
+		_, err = st.Subscribe(ctx, store.PeerMail(holder.Session, window))
+		return err
+	}
+	var window store.Window
+	if forLane == "" {
+		if w, werr := thisWindow(ctx); werr == nil {
+			window = w
+		}
+	} else if p, perr := st.Peer(ctx, holder); perr == nil && (harness.Procs{}).Alive(p.PID, p.PIDStarted) {
+		window = store.Window{PID: p.PID, Started: p.PIDStarted}
+	}
+	if window.PID != 0 {
+		if !channelsOn(ctx, window.PID) {
+			return fmt.Errorf("session %s has no channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session, window.PID)
+		}
+		_, err = st.Subscribe(ctx, store.PeerMail(holder.Session, window))
+		return err
+	}
+	return fmt.Errorf("session %s has no channel subscription, so these claims wake nothing: start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session)
 }
 
 func postOpened(ctx context.Context, st *store.Store, holder store.PeerKey, prs []store.PR) error {
