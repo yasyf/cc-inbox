@@ -81,7 +81,7 @@ func newAnnounceCmd() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&lane, "lane", "", "bind this thread to this lane, over any lane its posts or its drive binding gave it, so its hooks deliver and block for this lane alone")
-	cmd.Flags().StringVar(&drive, "drive", "", "drive --lane binds on (default: the drive bound to this session, else $"+driveEnv+")")
+	cmd.Flags().StringVar(&drive, "drive", "", "drive --lane binds on (default: resolved from this session or --lane)")
 	cmd.Flags().StringVar(&role, "role", "", "root, lane, desk, watcher, codex, daemon or session (default: inferred from the drive binding)")
 	cmd.Flags().StringVar(&description, "desc", "", "what this session is doing, in one line")
 	cmd.Flags().StringSliceVar(&tags, "tag", nil, "free-form tags other sessions can select on (repeatable; replaces previous tags, pass --tag= to clear; a daemon declares lanes it reads with reads:<lane>@<drive>)")
@@ -157,21 +157,15 @@ func bindNamedLane(ctx context.Context, st *store.Store, self store.PeerKey, win
 	if err != nil || lane == "" {
 		return err
 	}
-	drive, err := resolveDrive(ctx, st, "")
-	if errors.Is(err, store.ErrNoDrive) {
-		return nil
-	}
-	if err != nil {
+	drive, ok, err := knownDrive(ctx, st, "")
+	if err != nil || !ok {
 		return err
 	}
 	return st.BindLane(ctx, self, drive, lane, time.UnixMilli(window.Started))
 }
 
 func claimLane(ctx context.Context, st *store.Store, self store.PeerKey, window store.Window, drive, lane string) error {
-	drive, err := resolveDrive(ctx, st, drive)
-	if errors.Is(err, store.ErrNoDrive) {
-		return fmt.Errorf("--lane %s needs a drive: pass --drive, set $%s, or run cci drive use", lane, driveEnv)
-	}
+	drive, _, err := resolveDriveHints(ctx, st, drive, driveHints{targets: []string{lane}})
 	if err != nil {
 		return err
 	}
@@ -326,8 +320,8 @@ func unboundSpawns(ctx context.Context, st *store.Store, f peers.Filter) ([]stor
 	if f.Session != "" || f.Agent != "" || f.Origin != "" || f.Name != "" || f.Role != "" && f.Role != peers.RoleLane || f.Tag != "" || f.Repo != "" || f.Worktree != "" || f.Branch != "" || f.Query != "" || f.Root || f.Kind != "" || f.Key != "" || f.Rel != "" {
 		return nil, nil
 	}
-	drive, err := resolveDrive(ctx, st, f.Drive)
-	if err != nil {
+	drive, ok, err := knownDrive(ctx, st, f.Drive)
+	if err != nil || !ok {
 		return nil, nil
 	}
 	since := st.Now().Add(-time.Hour)
@@ -413,7 +407,7 @@ func markStoodDown(ctx context.Context, st *store.Store, views []peers.View) err
 }
 
 func printSuccessor(cmd *cobra.Command, st *store.Store, drive, lane string, asJSON bool) error {
-	drive, err := resolveDrive(cmd.Context(), st, drive)
+	drive, _, err := resolveDriveHints(cmd.Context(), st, drive, driveHints{targets: []string{lane}})
 	if err != nil {
 		return err
 	}

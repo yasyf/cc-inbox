@@ -33,23 +33,29 @@ type subscriptionFlags struct {
 }
 
 func (f *subscriptionFlags) bind(cmd *cobra.Command, cursorHelp string) {
-	cmd.Flags().StringVar(&f.drive, "drive", "", "drive to deliver (default: the drive bound to this session)")
-	cmd.Flags().StringVar(&f.reader, "reader", "", "deliver every record addressed to this lane, as cci tail --reader does")
+	cmd.Flags().StringVar(&f.drive, "drive", "", "drive to deliver (default: resolved from this session or reader)")
+	cmd.Flags().StringVar(&f.reader, "reader", "", "deliver every record addressed to this lane, as cci tail --reader does (default: this thread's lane or root)")
 	cmd.Flags().StringSliceVar(&f.kinds, "kind", nil, "also deliver other lanes' broadcasts of these kinds (repeatable)")
 	cmd.Flags().StringSliceVar(&f.mute, "mute-kinds", nil, "never deliver records of these kinds that are not addressed to --reader, those to all included; cci tail still reads them (repeatable)")
 	cmd.Flags().StringSliceVar(&f.batch, "batch-kinds", nil, "deliver records addressed to --reader of these kinds together, one tag at most every five minutes, never on arrival (repeatable; default for root: "+kindList(store.DefaultBatch("root"))+", otherwise none)")
 	cmd.Flags().StringSliceVar(&f.topic, "topic-kinds", nil, "also deliver records of these kinds, whoever they are addressed to, on any topic a record addressed to --reader has carried (repeatable)")
 	cmd.Flags().StringArrayVar(&f.follow, "follow", nil, "also deliver another drive's broadcasts of these kinds, as <drive>=<kind>[,<kind>...], e.g. oncall=incident (repeatable)")
 	cmd.Flags().StringVar(&f.cursor, "cursor", "", cursorHelp)
-	_ = cmd.MarkFlagRequired("reader")
 }
 
 func (f *subscriptionFlags) subscription(ctx context.Context, st *store.Store, session string, window store.Window, channeled bool, cursor string) (store.Subscription, error) {
-	d, err := resolveDrive(ctx, st, f.drive)
+	reader := f.reader
+	if reader == "" {
+		var err error
+		if reader, err = threadLane(ctx, st); err != nil {
+			return store.Subscription{}, err
+		}
+	}
+	d, _, err := resolveDriveHints(ctx, st, f.drive, driveHints{targets: []string{reader}})
 	if err != nil {
 		return store.Subscription{}, err
 	}
-	sub := store.Subscription{Session: session, Window: window, Drive: d, Reader: f.reader, Cursor: cmp.Or(f.cursor, cursor)}
+	sub := store.Subscription{Session: session, Window: window, Drive: d, Reader: reader, Cursor: cmp.Or(f.cursor, cursor)}
 	if sub.Kinds, err = kinds.ParseAll(f.kinds); err != nil {
 		return store.Subscription{}, err
 	}
@@ -66,7 +72,7 @@ func (f *subscriptionFlags) subscription(ctx context.Context, st *store.Store, s
 		return store.Subscription{}, errors.New("--batch-kinds needs this window launched with --channels plugin:cc-inbox@cc-inbox: only the channel delivers those kinds")
 	}
 	if len(sub.Batch) == 0 && channeled {
-		sub.Batch = store.DefaultBatch(f.reader)
+		sub.Batch = store.DefaultBatch(reader)
 	}
 	for _, spec := range f.follow {
 		other, list, ok := strings.Cut(spec, "=")

@@ -373,13 +373,11 @@ func TestPostAndCloseDefaultTheLaneToTheWindowsBinding(t *testing.T) {
 		t.Errorf("find = %q, want the note and the close both posted as desk", out)
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "stray-session")
-	for name, args := range map[string]map[string]any{
-		"post":  {"drive": "d", "kind": "note", "text": "from nowhere"},
-		"close": {"drive": "d", "seqs": []any{ask}, "how": "answer", "text": "main"},
-	} {
-		if text, isErr := callTool(t, name, args); !isErr || !strings.Contains(text, "post needs --lane") {
-			t.Errorf("%s in an unbound window = %q, %v; want the refusal naming the lane", name, text, isErr)
-		}
+	strayNote, _, _ := strings.Cut(mustTool(t, "post", map[string]any{"kind": "note", "text": "from nowhere"}), "\n")
+	strayClose, _, _ := strings.Cut(mustTool(t, "close", map[string]any{"seqs": []any{ask}, "how": "answer", "text": "main again"}), "\n")
+	out = mustTool(t, "find", map[string]any{"drive": "d"})
+	if !strings.Contains(out, strayNote+" note root from nowhere") || !strings.Contains(out, strayClose+" answer root>api x"+ask+" main again") {
+		t.Errorf("find after unbound post and close = %q, want both posted as root on d", out)
 	}
 }
 

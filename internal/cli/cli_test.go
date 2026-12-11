@@ -81,9 +81,6 @@ func TestPostDedupeKeepsDistinctCommits(t *testing.T) {
 func TestPostTailDigest(t *testing.T) {
 	t.Setenv("CCI_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "session-1")
-	if _, err := run(t, "post", "--lane", "l", "--kind", "go", "--text", "x"); err == nil || !strings.Contains(err.Error(), "no drive") {
-		t.Fatalf("post without a drive: %v", err)
-	}
 	if out, err := run(t, "drive", "use", "release-v3", "--root"); err != nil || out != "session session-1 -> release-v3\n" {
 		t.Fatalf("drive use = %q, %v", out, err)
 	}
@@ -171,14 +168,14 @@ func TestAFreshSubagentAndAnUnboundSessionPostToTheDriveTheyInherit(t *testing.T
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "session-2")
 	t.Setenv("CCI_AGENT_ID", "")
-	if _, err := run(t, "post", "--lane", "orca-lane", "--kind", "note", "--text", "x"); err == nil || !strings.Contains(err.Error(), "no drive") {
-		t.Fatalf("unbound post without the drive env: %v", err)
+	if out, err := run(t, "post", "--lane", "orca-lane", "--kind", "note", "--text", "sole drive"); err != nil || out != "#2\n" {
+		t.Fatalf("unbound post without the drive env = %q, %v", out, err)
 	}
 	t.Setenv("CLAUDE_LONG_RUNNING_DRIVE", "release-v3")
-	if out, err := run(t, "post", "--lane", "orca-lane", "--kind", "note", "--text", "second post"); err != nil || out != "#2\n" {
+	if out, err := run(t, "post", "--lane", "orca-lane", "--kind", "note", "--text", "second post"); err != nil || out != "#3\n" {
 		t.Fatalf("env post = %q, %v", out, err)
 	}
-	if out, err := run(t, "tail", "--drive", "release-v3", "--since", "0"); err != nil || !strings.Contains(out, "first post") || !strings.Contains(out, "second post") {
+	if out, err := run(t, "tail", "--drive", "release-v3", "--since", "0"); err != nil || !strings.Contains(out, "first post") || !strings.Contains(out, "sole drive") || !strings.Contains(out, "second post") {
 		t.Fatalf("tail = %q, %v", out, err)
 	}
 }
@@ -1856,7 +1853,7 @@ func TestShowBodySaysWhereABudgetCutIt(t *testing.T) {
 	}
 }
 
-func TestPostDefaultsOnlyToABoundLaneNeverToRoot(t *testing.T) {
+func TestPostDefaultsToBoundLaneOrRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CCI_HOME", home)
 	t.Setenv("CCI_AGENT_ID", "")
@@ -1875,19 +1872,13 @@ func TestPostDefaultsOnlyToABoundLaneNeverToRoot(t *testing.T) {
 	}
 	_ = st.Close()
 	for _, tt := range []struct{ session, want string }{
-		{"root-session", ""},
-		{"lane-root-session", ""},
+		{"root-session", "root"},
+		{"lane-root-session", "root"},
 		{"lane-session", "landing-desk"},
-		{"unbound-session", ""},
+		{"unbound-session", "root"},
 	} {
 		t.Setenv("CLAUDE_CODE_SESSION_ID", tt.session)
 		out, err := run(t, "post", "--json", "--drive", "release-v3", "--kind", "note", "--text", "posted with no --lane")
-		if tt.want == "" {
-			if err == nil || !strings.Contains(err.Error(), "post needs --lane") {
-				t.Fatalf("%s: post = %q, %v; want a refusal naming --lane", tt.session, out, err)
-			}
-			continue
-		}
 		var r struct {
 			Lane string `json:"lane"`
 		}
@@ -1916,23 +1907,23 @@ func TestAnUnboundSessionAnswersAnAskToItsPeerAddressAsRootToTheAsker(t *testing
 	}
 	_ = st.Close()
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "woken-session")
-	for _, kind := range []string{"answer", "note"} {
-		out, err := run(t, "post", "--json", "--kind", kind, "--re", strconv.FormatInt(ask.Seq, 10), "--text", "pull request 62634")
+	for _, tt := range []struct {
+		kind string
+		re   int64
+	}{
+		{"answer", ask.Seq},
+		{"note", ask.Seq},
+		{"go", ask.Seq},
+		{"answer", other.Seq},
+	} {
+		out, err := run(t, "post", "--json", "--kind", tt.kind, "--re", strconv.FormatInt(tt.re, 10), "--text", "pull request 62634")
 		var r struct {
 			Lane  string   `json:"lane"`
 			Drive string   `json:"drive"`
 			To    []string `json:"to"`
 		}
 		if err != nil || json.Unmarshal([]byte(out), &r) != nil || r.Lane != "root" || r.Drive != "cursor-x" || !slices.Equal(r.To, []string{"cursor"}) {
-			t.Fatalf("%s to #%d = %q, %v; want lane root on cursor-x to cursor", kind, ask.Seq, out, err)
-		}
-	}
-	for _, tt := range []struct {
-		kind string
-		re   int64
-	}{{"go", ask.Seq}, {"answer", other.Seq}} {
-		if out, err := run(t, "post", "--json", "--kind", tt.kind, "--re", strconv.FormatInt(tt.re, 10), "--text", "not a peer reply"); err == nil || !strings.Contains(err.Error(), "post needs --lane") {
-			t.Fatalf("%s to #%d = %q, %v; want a refusal naming --lane", tt.kind, tt.re, out, err)
+			t.Fatalf("%s to #%d = %q, %v; want lane root on cursor-x to cursor", tt.kind, tt.re, out, err)
 		}
 	}
 }

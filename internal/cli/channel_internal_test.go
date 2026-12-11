@@ -212,4 +212,13 @@ func TestSubscribeRefusesUnchanneledWindowAndAcceptsBgSpareWithChannel(t *testin
 	if _, err := runAs("claim", "--ref", "stack:sandsql/plat-usw2-staging", "--wake"); err != nil {
 		t.Fatalf("claim --wake in a subscribed bg-spare window failed: %v", err)
 	}
+	if _, err := runAs("unsubscribe"); err != nil {
+		t.Fatalf("unsubscribe: %v", err)
+	}
+	if _, err := runAs("subscribe"); err != nil {
+		t.Fatalf("subscribe without flags failed: %v", err)
+	}
+	if sub, ok, err := st.SessionSubscription(context.Background(), sessionID); err != nil || !ok || sub.Reader != "chain-unheld-staging" || sub.Drive != "release" {
+		t.Fatalf("stored default subscription = %+v %v %v", sub, ok, err)
+	}
 }

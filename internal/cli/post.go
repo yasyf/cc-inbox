@@ -123,23 +123,11 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 	}
 	plan := func(cmd *cobra.Command, st *store.Store, args []string, at time.Time) (postPlan, error) {
 		var (
-			err       error
-			fromPath  bool
-			asked     store.Record
-			peerReply bool
+			err      error
+			fromPath bool
 		)
 		if lane == "" {
-			lane, err = threadLane(cmd.Context(), st)
-			if errors.Is(err, errNoLane) {
-				var askErr error
-				if asked, peerReply, askErr = askedOfThisSession(cmd.Context(), st, parsedKind, re, reSeqs); askErr != nil {
-					return postPlan{}, askErr
-				}
-				if peerReply {
-					lane, err = "root", nil
-				}
-			}
-			if err != nil {
+			if lane, err = threadLane(cmd.Context(), st); err != nil {
 				return postPlan{}, err
 			}
 		}
@@ -208,28 +196,19 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 		}
 		if fromPath {
 			text = store.Clip(text)
-		} else if utf8.RuneCountInString(text) > store.MaxText {
-			full := text
-			if r.Refs.Path != "" {
-				attached, err := os.ReadFile(r.Refs.Path)
-				if err != nil {
-					return postPlan{}, fmt.Errorf("--path: %w", err)
-				}
-				full += "\n\n" + string(attached)
-			}
-			excerpt, path, err := st.Fit(full)
-			if err != nil {
-				return postPlan{}, err
-			}
-			text, r.Refs.Path = excerpt, path
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "cci: text over %d characters: the record carries its first %d, and the full text is at %s\n", store.MaxText, store.MaxText, path); err != nil {
-				return postPlan{}, err
-			}
 		}
-		if r.Drive, err = resolveDrive(cmd.Context(), st, drive); peerReply && errors.Is(err, store.ErrNoDrive) {
-			r.Drive, err = asked.Drive, nil
-		}
-		if err != nil {
+		refs := make([]string, 0, len(re)+len(resolves)+len(namedPRs))
+		refs = append(refs, re...)
+		refs = append(refs, resolves...)
+		refs = append(refs, namedPRs...)
+		seqs := make([]int64, 0, len(reSeqs)+len(resolvesSeqs))
+		seqs = append(seqs, reSeqs...)
+		seqs = append(seqs, resolvesSeqs...)
+		targets := make([]string, 0, len(r.To)+1)
+		targets = append(targets, r.To...)
+		targets = append(targets, lane)
+		var derivedDrive bool
+		if r.Drive, derivedDrive, err = resolveDriveHints(cmd.Context(), st, drive, driveHints{refs: refs, seqs: seqs, targets: targets}); err != nil {
 			return postPlan{}, err
 		}
 		if err := refuseForeignDrive(cmd.Context(), st, drive, r.To); err != nil {
@@ -239,11 +218,13 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 			return postPlan{}, err
 		}
 		self, window, identityErr := peerIdentity(cmd.Context())
-		binds := !peerReply && getenv(cmd.Context(), unsentEnv) == "" && getenv(cmd.Context(), parentSessionEnv) == "" && identityErr == nil && window.PID != 0 && bindsCaller(cmd.Context(), lane)
-		if binds && drive != "" && (store.RootName(lane) || lane == "owner") {
-			if _, binds, err = st.Binding(cmd.Context(), self); err != nil {
+		binds := !derivedDrive && getenv(cmd.Context(), unsentEnv) == "" && getenv(cmd.Context(), parentSessionEnv) == "" && identityErr == nil && window.PID != 0 && bindsCaller(cmd.Context(), lane)
+		if binds && (store.RootName(lane) || lane == "owner") {
+			b, bound, err := st.Binding(cmd.Context(), self)
+			if err != nil {
 				return postPlan{}, err
 			}
+			binds = bound && b.Lane != ""
 		}
 		if binds {
 			if lane, err = registeredLane(cmd.Context(), st, self, window, r.Drive, lane); err != nil {
@@ -284,7 +265,6 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 				to[gone] = retired.heir
 			}
 			needsLane = append(needsLane, fmt.Sprintf("NEEDS-LANE %s, so this reaches %s to route", retired.down, retired.heir))
-			r.Text = needsLane[len(needsLane)-1] + ": " + r.Text
 			r.To, err = resolveRecipients(cmd.Context(), st, r.Drive, to, k, force, cmd.ErrOrStderr())
 		}
 		if err != nil {
@@ -294,24 +274,6 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 				return postPlan{}, errors.Join(err, raised)
 			}
 			return postPlan{}, err
-		}
-		if utf8.RuneCountInString(r.Text) > store.MaxText {
-			attached := text
-			if r.Refs.Path != "" {
-				body, err := os.ReadFile(r.Refs.Path)
-				if err != nil {
-					return postPlan{}, fmt.Errorf("--path: %w", err)
-				}
-				attached = string(body)
-			}
-			path, err := st.Blob(strings.Join(needsLane, "\n") + "\n\n" + attached)
-			if err != nil {
-				return postPlan{}, err
-			}
-			r.Text, r.Refs.Path = store.Clip(fmt.Sprintf("NEEDS-LANE %d stood-down lanes, named in the body: %s", len(needsLane), text)), path
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "cci: naming the %d stood-down lanes would put the text over %d characters, so they are named in the body at %s\n", len(needsLane), store.MaxText, path); err != nil {
-				return postPlan{}, err
-			}
 		}
 		switch {
 		case k != kinds.StandDown:
@@ -434,7 +396,49 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 				}
 			}
 		}
+		if !fromPath && utf8.RuneCountInString(text) > store.MaxText {
+			full := text
+			if r.Refs.Path != "" {
+				attached, err := os.ReadFile(r.Refs.Path)
+				if err != nil {
+					return postPlan{}, fmt.Errorf("--path: %w", err)
+				}
+				full += "\n\n" + string(attached)
+			}
+			excerpt, path, err := st.Fit(full)
+			if err != nil {
+				return postPlan{}, err
+			}
+			text, r.Refs.Path = excerpt, path
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "cci: text over %d characters: the record carries its first %d, and the full text is at %s\n", store.MaxText, store.MaxText, path); err != nil {
+				return postPlan{}, err
+			}
+		}
+		finalText := text
+		for _, line := range needsLane {
+			finalText = line + ": " + finalText
+		}
+		if len(needsLane) > 0 && utf8.RuneCountInString(finalText) > store.MaxText {
+			attached := text
+			if r.Refs.Path != "" {
+				body, err := os.ReadFile(r.Refs.Path)
+				if err != nil {
+					return postPlan{}, fmt.Errorf("--path: %w", err)
+				}
+				attached = string(body)
+			}
+			path, err := st.Blob(strings.Join(needsLane, "\n") + "\n\n" + attached)
+			if err != nil {
+				return postPlan{}, err
+			}
+			finalText, r.Refs.Path = store.Clip(fmt.Sprintf("NEEDS-LANE %d stood-down lanes, named in the body: %s", len(needsLane), text)), path
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "cci: naming the %d stood-down lanes would put the text over %d characters, so they are named in the body at %s\n", len(needsLane), store.MaxText, path); err != nil {
+				return postPlan{}, err
+			}
+		}
 		for i := range records {
+			records[i].Text = finalText
+			records[i].Refs.Path = r.Refs.Path
 			records[i].Fields.Attrs = namedAttrs(records[i], named, binder)
 		}
 		return postPlan{write: store.Write{Bind: bind, Records: records, TTL: ttl, At: at}, resolved: resolved, hint: hint, asJSON: asJSON}, nil
@@ -451,8 +455,8 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 	}))
 	f := cmd.Flags()
 	f.StringVar(&batch, batchFlag, "", "post each record of a JSON list, from a file or - for stdin: each an object of this command's flags by name, text and to and re among them, plus body for its full text; --lane and --drive are each record's default. Every record is checked before any is stored, and the list stores in one step: each prints as one post does, while a refusal prints each refused record's position, stores none of the list, and exits 1")
-	f.StringVar(&drive, "drive", "", "drive of this one record (default: the drive bound to this session); it never binds an unbound thread or moves a binding (use cci subscribe, cci announce --lane, or cci drive use to bind); a session bound to a drive is refused any other, since the record would post as a lane of that drive: reach a lane of another drive with --to <lane>@<drive>")
-	f.StringVar(&lane, "lane", "", "the writing lane (default: the lane this thread is bound to; never root, so the root passes --lane root)")
+	f.StringVar(&drive, "drive", "", "drive of this one record (default: resolved from this session, the records answered, or the lanes addressed); it never binds an unbound thread or moves a binding (use cci subscribe, cci announce --lane, or cci drive use to bind); a session bound to a drive is refused any other, since the record would post as a lane of that drive: reach a lane of another drive with --to <lane>@<drive>")
+	f.StringVar(&lane, "lane", "", "the writing lane (default: the lane this thread is bound to, subscribed as, or named, else root)")
 	f.StringVar(&kind, "kind", "", "record kind: "+strings.Join(kinds.Names(), ", "))
 	f.StringVar(&text, "text", "", "the record text, also accepted as the one argument, and read from stdin when it is a bare -; {at} anywhere in it becomes the record's own Pacific time as readers print it, and a clock typed in a leading R<n> (<clock>) stamp, such as R84 (10:52 AM), is replaced with that time; a leading H:MM AM/PM label is replaced with it too, with a hint on stderr: one that opens the text followed by a colon or the lane's own name, one that follows the lane's own name, or one that follows at most four words and ends in a colon; any other time, such as a deadline that opens the text, is stored as typed; over 400 characters it spills to a file under $CCI_HOME/blobs, followed by the --path file when one is named, and the record carries its first 400 characters, cut at a word and ended with …; without either, the --path file's first line, stored as written")
 	f.StringVar(&ownedBy, "owned-by", "", "with --kind decide, the lane that owns the one --to lane, such as the lane that maintains a script posting as that lane: stored as fields.attrs.owned-by: later asks, decides and defects addressed to the owned lane reach its owner, and the owner's successors, too; the newest such decide wins")
@@ -666,55 +670,42 @@ func readBatch(cmd *cobra.Command, path string) ([]byte, error) {
 	return raw, nil
 }
 
-var errNoLane = errors.New("post needs --lane: this thread is bound to no lane and was spawned with no name, and a post never defaults to root, so the root passes --lane root; after one post with --lane and no --drive, later posts default to it; an answer or note to a record addressed to this session's peer: address posts as root to its writer")
-
 func threadLane(ctx context.Context, st *store.Store) (string, error) {
 	self := SelfPeer(ctx)
-	if self.Session == "" {
-		return "", errNoLane
-	}
-	b, bound, err := st.Binding(ctx, self)
-	if err != nil {
-		return "", err
-	}
-	if bound && b.Lane != "" {
-		if b.Lane == "root" {
-			return "", errNoLane
-		}
-		return b.Lane, nil
-	}
-	lane, err := namedLane(ctx, st, self)
-	if err != nil || lane == "" {
-		return "", cmp.Or(err, errNoLane)
-	}
-	return lane, nil
-}
-
-func askedOfThisSession(ctx context.Context, st *store.Store, kind kinds.Kind, re []string, reSeqs []int64) (store.Record, bool, error) {
-	self := SelfPeer(ctx)
-	if self.Session == "" || self.Agent != "" || kind != kinds.Answer && kind != kinds.Note {
-		return store.Record{}, false, nil
-	}
-	seqs := slices.Clone(reSeqs)
-	for _, ref := range re {
-		if seq, err := strconv.ParseInt(strings.TrimPrefix(ref, "#"), 10, 64); err == nil {
-			seqs = append(seqs, seq)
-		}
-	}
-	mine := []string{store.PeerAddress(self.Session), store.PeerAddressOn(st.Self(), self.Session)}
-	for _, seq := range seqs {
-		asked, err := st.Get(ctx, seq)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
+	if self.Session != "" {
+		b, bound, err := st.Binding(ctx, self)
 		if err != nil {
-			return store.Record{}, false, err
+			return "", err
 		}
-		if slices.ContainsFunc(asked.To, func(t string) bool { return slices.Contains(mine, t) }) {
-			return asked, true, nil
+		if bound {
+			if b.Lane != "" {
+				return b.Lane, nil
+			}
+			if b.Root {
+				return "root", nil
+			}
+		}
+		if self.Agent == "" {
+			sub, ok, err := st.SessionSubscription(ctx, self.Session)
+			if err != nil {
+				return "", err
+			}
+			if ok && sub.Reader != "" {
+				return sub.Reader, nil
+			}
+		}
+		lane, err := namedLane(ctx, st, self)
+		if err != nil {
+			return "", err
+		}
+		if lane != "" {
+			return lane, nil
 		}
 	}
-	return store.Record{}, false, nil
+	if lane := getenv(ctx, launcherLaneEnv); lane != "" {
+		return lane, nil
+	}
+	return "root", nil
 }
 
 func namedLane(ctx context.Context, st *store.Store, self store.PeerKey) (string, error) {
