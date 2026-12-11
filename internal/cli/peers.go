@@ -577,7 +577,7 @@ func (c *claimFlags) holder(ctx context.Context, st *store.Store) (store.PeerKey
 }
 
 func (c *claimFlags) holderWithoutDrive(ctx context.Context, st *store.Store, lane string) (store.PeerKey, error) {
-	callerDrive, err := sessionDrive(ctx, st)
+	drive, err := callerDrive(ctx, st)
 	if err != nil {
 		return store.PeerKey{}, err
 	}
@@ -585,7 +585,7 @@ func (c *claimFlags) holderWithoutDrive(ctx context.Context, st *store.Store, la
 	if err != nil {
 		return store.PeerKey{}, err
 	}
-	views, drives := narrowByDrive(views, callerDrive)
+	views, drives := narrowByDrive(views, drive)
 	if len(drives) > 1 {
 		return store.PeerKey{}, fmt.Errorf("--for %s: live sessions are bound as %s in drives %s; name the lane as <lane>@<drive>", c.forLane, lane, strings.Join(drives, ", "))
 	}
@@ -622,10 +622,10 @@ func (c *claimFlags) holderWithoutDrive(ctx context.Context, st *store.Store, la
 		}
 		unbound = append(unbound, candidate{view: v, ownerDrive: ownerDrive})
 	}
-	if len(unbound) > 1 && callerDrive != "" {
+	if len(unbound) > 1 && drive != "" {
 		var inDrive []candidate
 		for _, u := range unbound {
-			if (u.view.Drive == "" || u.view.Drive == callerDrive) && (u.ownerDrive == "" || u.ownerDrive == callerDrive) {
+			if (u.view.Drive == "" || u.view.Drive == drive) && (u.ownerDrive == "" || u.ownerDrive == drive) {
 				inDrive = append(inDrive, u)
 			}
 		}
@@ -634,7 +634,7 @@ func (c *claimFlags) holderWithoutDrive(ctx context.Context, st *store.Store, la
 		}
 	}
 	if len(unbound) == 1 {
-		targetDrive := cmp.Or(unbound[0].view.Drive, unbound[0].ownerDrive, callerDrive)
+		targetDrive := cmp.Or(unbound[0].view.Drive, unbound[0].ownerDrive, drive)
 		if targetDrive != "" {
 			return unbound[0].view.Key(), st.BindLane(ctx, unbound[0].view.Key(), targetDrive, lane, unbound[0].view.AnnouncedAt)
 		}
@@ -645,7 +645,7 @@ func (c *claimFlags) holderWithoutDrive(ctx context.Context, st *store.Store, la
 		return store.PeerKey{}, err
 	}
 	if len(ended) > 0 {
-		ended, drives := narrowByDrive(ended, callerDrive)
+		ended, drives := narrowByDrive(ended, drive)
 		if len(drives) > 1 {
 			return store.PeerKey{}, fmt.Errorf("--for %s: sessions are bound as %s in drives %s; name the lane as <lane>@<drive>", c.forLane, lane, strings.Join(drives, ", "))
 		}
@@ -654,18 +654,18 @@ func (c *claimFlags) holderWithoutDrive(ctx context.Context, st *store.Store, la
 	return store.PeerKey{}, fmt.Errorf("--for %s: no session on this machine was ever bound as lane %s, and no one live teammate is named %s with no lane yet", c.forLane, lane, lane)
 }
 
-func narrowByDrive(views []peers.View, callerDrive string) ([]peers.View, []string) {
+func narrowByDrive(views []peers.View, drive string) ([]peers.View, []string) {
 	drives := distinctDrives(views)
-	if len(drives) <= 1 || callerDrive == "" {
+	if len(drives) <= 1 || drive == "" {
 		return views, drives
 	}
-	if inDrive := filterDriveViews(views, callerDrive); len(inDrive) > 0 {
+	if inDrive := filterDriveViews(views, drive); len(inDrive) > 0 {
 		return inDrive, distinctDrives(inDrive)
 	}
 	return views, drives
 }
 
-func sessionDrive(ctx context.Context, st *store.Store) (string, error) {
+func callerDrive(ctx context.Context, st *store.Store) (string, error) {
 	if self := SelfPeer(ctx); self.Session != "" {
 		_, b, ok, err := st.Owner(ctx, self)
 		if err != nil {

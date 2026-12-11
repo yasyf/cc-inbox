@@ -576,7 +576,7 @@ func resolveRelayDrive(ctx context.Context, st *store.Store, nodes []*relay.Node
 	if flag != "" {
 		return flag, nil
 	}
-	if d, err := sessionDrive(ctx, st); err != nil || d != "" {
+	if d, err := callerDrive(ctx, st); err != nil || d != "" {
 		return d, err
 	}
 	configs := make([]relay.Config, len(nodes))
