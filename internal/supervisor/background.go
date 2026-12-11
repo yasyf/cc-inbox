@@ -133,15 +133,12 @@ func findClaude(ctx context.Context) (string, error) {
 		return exec.LookPath("claude")
 	}
 	for _, dir := range filepath.SplitList(pathEnv) {
-		if dir == "" {
-			dir = "."
+		if dir == "" || !filepath.IsAbs(dir) || slices.Contains(strings.Split(dir, string(filepath.Separator)), "..") {
+			continue
 		}
-		candidate := filepath.Join(dir, "claude")
-		info, err := os.Stat(candidate)
-		if err == nil && !info.IsDir() && unix.Access(candidate, unix.X_OK) == nil {
-			if abs, err := filepath.Abs(candidate); err == nil {
-				return abs, nil
-			}
+		candidate := filepath.Join(filepath.Clean(dir), "claude")
+		var st unix.Stat_t
+		if unix.Stat(candidate, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG && unix.Access(candidate, unix.X_OK) == nil {
 			return candidate, nil
 		}
 	}

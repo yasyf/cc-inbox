@@ -18,7 +18,7 @@ import (
 
 func inClaudeWindow(t *testing.T, test, home, id string, env ...string) {
 	t.Helper()
-	cmd := exec.Command("bash", "-c", `"$@" & wait $!`, "--", os.Args[0], "-test.run=^"+test+"$")
+	cmd := exec.Command("bash", "-c", `"$1" "$2" & wait $!`, "--", os.Args[0], "-test.run=^"+test+"$", "--channels", "plugin:cc-inbox@cc-inbox")
 	cmd.Args[0] = "claude"
 	cmd.Env = append(os.Environ(), "CCI_HOME="+home, "CLAUDE_CONFIG_DIR="+t.TempDir(), "CLAUDE_CODE_SESSION_ID="+id, "CCI_AGENT_ID=", "CLAUDE_LONG_RUNNING_LANE=")
 	for _, name := range peers.IdentityEnv {

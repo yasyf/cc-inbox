@@ -238,18 +238,19 @@ func TestDriveUseClearUnbindsAndAllowsPeerAddressedPost(t *testing.T) {
 	if out, err := run(t, "me"); err != nil || strings.Contains(out, "drive=") || !strings.Contains(out, " session ") {
 		t.Fatalf("me after clear = %q, %v; want no drive and session role", out, err)
 	}
-	if _, err := run(t, "post", "--lane", "caller", "--kind", "note", "--text", "broadcast"); err == nil || !strings.Contains(err.Error(), "no drive") {
-		t.Fatalf("broadcast after clear = %v; want ErrNoDrive", err)
-	}
-
 	type posted struct {
 		Drive string   `json:"drive"`
 		Lane  string   `json:"lane"`
 		To    []string `json:"to"`
 	}
 	var rec posted
-	out, err := run(t, "post", "--lane", "caller", "--kind", "report", "--to", "peer:bbbb2222", "--text", "hello unbound", "--json")
-	if err != nil || json.Unmarshal([]byte(out), &rec) != nil || rec.Drive != "peer" || rec.Lane != "caller" || !slices.Equal(rec.To, []string{"peer:bbbb2222-unbound-peer"}) {
+	out, err := run(t, "post", "--lane", "caller", "--kind", "note", "--text", "broadcast", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &rec) != nil || rec.Drive != "default" || rec.Lane != "caller" {
+		t.Fatalf("broadcast after clear = %q, %v; want default drive", out, err)
+	}
+	rec = posted{}
+	out, err = run(t, "post", "--lane", "caller", "--kind", "report", "--to", "peer:bbbb2222", "--text", "hello unbound", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &rec) != nil || rec.Drive != "default" || rec.Lane != "caller" || !slices.Equal(rec.To, []string{"peer:bbbb2222-unbound-peer"}) {
 		t.Fatalf("peer post to unbound peer = %q, %v", out, err)
 	}
 	rec = posted{}

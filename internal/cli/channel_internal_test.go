@@ -224,7 +224,7 @@ func TestSubscribeRefusesUnchanneledWindowAndAcceptsBgSpareWithChannel(t *testin
 }
 
 func TestClaimWakeWorksWithPeerMailOrChanneledWindowWithoutSubscribe(t *testing.T) {
-	daemon := exec.Command("bash", "-c", `(exec -a "claude bg-spare" bash -c 'bash -c "echo \$\$ \$PPID; exec sleep 60" & wait') & wait`)
+	daemon := exec.Command("bash", "-c", `(exec -a "claude bg-spare" bash -c 'bash -c "echo \$\$ \$PPID; exec sleep 60" & wait' "claude bg-spare" --bg-spare /tmp/claim.sock) & wait`)
 	daemon.Args[0] = "/Users/me/.local/bin/claude"
 	daemon.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	pipe, err := daemon.StdoutPipe()
