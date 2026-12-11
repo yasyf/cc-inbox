@@ -978,8 +978,6 @@ func resolveRecipients(ctx context.Context, st *store.Store, drive string, to []
 	return out, nil
 }
 
-const peerDrive = "peer"
-
 func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string, error) {
 	addr, _, err := lookupPeer(ctx, st, t, target)
 	return addr, err
