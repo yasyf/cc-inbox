@@ -81,7 +81,7 @@ func newAnnounceCmd() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&lane, "lane", "", "bind this thread to this lane, over any lane its posts or its drive binding gave it, so its hooks deliver and block for this lane alone")
-	cmd.Flags().StringVar(&drive, "drive", "", "drive --lane binds on (default: the drive bound to this session, else $"+driveEnv+")")
+	cmd.Flags().StringVar(&drive, "drive", "", "drive --lane binds on (default: resolved from this session or --lane)")
 	cmd.Flags().StringVar(&role, "role", "", "root, lane, desk, watcher, codex, daemon or session (default: inferred from the drive binding)")
 	cmd.Flags().StringVar(&description, "desc", "", "what this session is doing, in one line")
 	cmd.Flags().StringSliceVar(&tags, "tag", nil, "free-form tags other sessions can select on (repeatable; replaces previous tags, pass --tag= to clear; a daemon declares lanes it reads with reads:<lane>@<drive>)")
