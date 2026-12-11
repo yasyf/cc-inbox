@@ -105,6 +105,13 @@ func newMeCmd() *cobra.Command {
 			if err := bindNamedLane(cmd.Context(), st, self, window); err != nil {
 				return err
 			}
+			if _, err := st.Peer(cmd.Context(), self); errors.Is(err, sql.ErrNoRows) {
+				if err := announceSelf(cmd.Context(), st); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
 			if err := printPeer(cmd, st, self); err != nil {
 				return err
 			}
@@ -177,9 +184,6 @@ func claimLane(ctx context.Context, st *store.Store, self store.PeerKey, window 
 
 func printPeer(cmd *cobra.Command, st *store.Store, self store.PeerKey) error {
 	v, err := peers.One(cmd.Context(), st, peers.KeyFilter(self))
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("session %s is not in the registry; run cci announce", self)
-	}
 	if err != nil {
 		return err
 	}
@@ -497,7 +501,7 @@ type claimFlags struct {
 
 func (c *claimFlags) register(cmd *cobra.Command) {
 	fl := cmd.Flags()
-	fl.StringVar(&c.forLane, "for", "", "the lane whose claims these are, as <lane>@<drive>, instead of this session's: the one live local session bound as that lane in that drive, else the one live teammate named that lane with no lane yet, which it binds, else the newest ended session bound as that lane, such as a codex lane's")
+	fl.StringVar(&c.forLane, "for", "", "the lane whose claims these are, as <lane> or <lane>@<drive>, instead of this session's: the one live local session bound as that lane, else the one live teammate named that lane with no lane yet, which it binds, else the newest ended session bound as that lane, such as a codex lane's")
 	fl.StringVar(&c.rel, "rel", relOwns, "the relation: owns, opened, watches, reviews, started, holds, posted, or any verb")
 	fl.Var(&prsFlag{prs: &c.prs}, "pr", "pull requests as numbers, owner/repo#N, or URLs (repeatable)")
 	fl.StringSliceVar(&c.builds, "build", nil, "build ids or URLs (repeatable)")
@@ -509,7 +513,7 @@ func (c *claimFlags) register(cmd *cobra.Command) {
 	fl.StringSliceVar(&c.targets, "target", nil, "release targets (repeatable)")
 	fl.StringSliceVar(&c.systems, "subsystem", nil, "subsystems such as sandsql (repeatable)")
 	fl.StringSliceVar(&c.refs, "ref", nil, "any other <kind>:<key> (repeatable)")
-	fl.BoolVar(&c.wake, "wake", false, "exit non-zero when the claiming session has no channel subscription, the only route by which a claimed artifact's records wake it; the claims stay")
+	fl.BoolVar(&c.wake, "wake", false, "exit non-zero when no cci channel can wake the claiming session on its claims; creates a peer-mail channel subscription when the window has --channels plugin:cc-inbox@cc-inbox and none yet; the claims stay")
 }
 
 func (c *claimFlags) holder(ctx context.Context, st *store.Store) (store.PeerKey, error) {
@@ -517,9 +521,12 @@ func (c *claimFlags) holder(ctx context.Context, st *store.Store) (store.PeerKey
 		self, _, err := peerIdentity(ctx)
 		return self, err
 	}
-	lane, drive, ok := strings.Cut(c.forLane, "@")
-	if !ok || lane == "" || drive == "" {
+	lane, drive, hasAt := strings.Cut(c.forLane, "@")
+	if lane == "" || hasAt && drive == "" {
 		return store.PeerKey{}, fmt.Errorf("--for %s: name the lane as <lane>@<drive>", c.forLane)
+	}
+	if drive == "" {
+		return c.holderWithoutDrive(ctx, st, lane)
 	}
 	views, err := peers.Resolve(ctx, st, peers.Filter{Origin: peers.LocalOrigin, Drive: drive, Lane: lane})
 	if err != nil {
@@ -567,6 +574,136 @@ func (c *claimFlags) holder(ctx context.Context, st *store.Store) (store.PeerKey
 		keys[i] = v.Key().String()
 	}
 	return store.PeerKey{}, fmt.Errorf("--for %s: %d live sessions are bound as that lane (%s); claim from the lane's own session", c.forLane, len(views), strings.Join(keys, ", "))
+}
+
+func (c *claimFlags) holderWithoutDrive(ctx context.Context, st *store.Store, lane string) (store.PeerKey, error) {
+	drive, err := callerDrive(ctx, st)
+	if err != nil {
+		return store.PeerKey{}, err
+	}
+	views, err := peers.Resolve(ctx, st, peers.Filter{Origin: peers.LocalOrigin, Lane: lane})
+	if err != nil {
+		return store.PeerKey{}, err
+	}
+	views, drives := narrowByDrive(views, drive)
+	if len(drives) > 1 {
+		return store.PeerKey{}, fmt.Errorf("--for %s: live sessions are bound as %s in drives %s; name the lane as <lane>@<drive>", c.forLane, lane, strings.Join(drives, ", "))
+	}
+	if len(views) == 1 {
+		return views[0].Key(), nil
+	}
+	if len(views) > 1 {
+		keys := make([]string, len(views))
+		for i, v := range views {
+			keys[i] = v.Key().String()
+		}
+		return store.PeerKey{}, fmt.Errorf("--for %s: %d live sessions are bound as that lane (%s); claim from the lane's own session", c.forLane, len(views), strings.Join(keys, ", "))
+	}
+	named, err := peers.Resolve(ctx, st, peers.Filter{Origin: peers.LocalOrigin, Agent: lane})
+	if err != nil {
+		return store.PeerKey{}, err
+	}
+	type candidate struct {
+		view       peers.View
+		ownerDrive string
+	}
+	var unbound []candidate
+	for _, v := range named {
+		if v.Root || v.Lane != "" {
+			continue
+		}
+		_, b, owned, err := st.Owner(ctx, v.Key())
+		if err != nil {
+			return store.PeerKey{}, err
+		}
+		ownerDrive := ""
+		if owned {
+			ownerDrive = b.Drive
+		}
+		unbound = append(unbound, candidate{view: v, ownerDrive: ownerDrive})
+	}
+	if len(unbound) > 1 && drive != "" {
+		var inDrive []candidate
+		for _, u := range unbound {
+			if (u.view.Drive == "" || u.view.Drive == drive) && (u.ownerDrive == "" || u.ownerDrive == drive) {
+				inDrive = append(inDrive, u)
+			}
+		}
+		if len(inDrive) > 0 {
+			unbound = inDrive
+		}
+	}
+	if len(unbound) == 1 {
+		targetDrive := cmp.Or(unbound[0].view.Drive, unbound[0].ownerDrive, drive)
+		if targetDrive != "" {
+			return unbound[0].view.Key(), st.BindLane(ctx, unbound[0].view.Key(), targetDrive, lane, unbound[0].view.AnnouncedAt)
+		}
+		return unbound[0].view.Key(), nil
+	}
+	ended, err := peers.Resolve(ctx, st, peers.Filter{Origin: peers.LocalOrigin, Lane: lane, All: true})
+	if err != nil {
+		return store.PeerKey{}, err
+	}
+	if len(ended) > 0 {
+		ended, drives := narrowByDrive(ended, drive)
+		if len(drives) > 1 {
+			return store.PeerKey{}, fmt.Errorf("--for %s: sessions are bound as %s in drives %s; name the lane as <lane>@<drive>", c.forLane, lane, strings.Join(drives, ", "))
+		}
+		return slices.MaxFunc(ended, func(a, b peers.View) int { return a.AnnouncedAt.Compare(b.AnnouncedAt) }).Key(), nil
+	}
+	return store.PeerKey{}, fmt.Errorf("--for %s: no session on this machine was ever bound as lane %s, and no one live teammate is named %s with no lane yet", c.forLane, lane, lane)
+}
+
+func narrowByDrive(views []peers.View, drive string) ([]peers.View, []string) {
+	drives := distinctDrives(views)
+	if len(drives) <= 1 || drive == "" {
+		return views, drives
+	}
+	if inDrive := filterDriveViews(views, drive); len(inDrive) > 0 {
+		return inDrive, distinctDrives(inDrive)
+	}
+	return views, drives
+}
+
+func callerDrive(ctx context.Context, st *store.Store) (string, error) {
+	if self := SelfPeer(ctx); self.Session != "" {
+		_, b, ok, err := st.Owner(ctx, self)
+		if err != nil {
+			return "", err
+		}
+		if ok && b.Drive != "" {
+			return b.Drive, nil
+		}
+		sub, ok, err := st.SessionSubscription(ctx, self.Session)
+		if err != nil {
+			return "", err
+		}
+		if ok && sub.Drive != "" {
+			return sub.Drive, nil
+		}
+	}
+	return getenv(ctx, driveEnv), nil
+}
+
+func distinctDrives(views []peers.View) []string {
+	var drives []string
+	for _, v := range views {
+		if v.Drive != "" && !slices.Contains(drives, v.Drive) {
+			drives = append(drives, v.Drive)
+		}
+	}
+	slices.Sort(drives)
+	return drives
+}
+
+func filterDriveViews(views []peers.View, drive string) []peers.View {
+	var out []peers.View
+	for _, v := range views {
+		if v.Drive == drive {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (c *claimFlags) claims(self store.PeerKey) ([]store.Claim, error) {
@@ -666,26 +803,51 @@ func newClaimCmd() *cobra.Command {
 			if err != nil || !cf.wake {
 				return err
 			}
-			sub, subscribed, err := st.SessionSubscription(cmd.Context(), holder.Session)
-			if err != nil {
-				return err
-			}
-			if subscribed && !sub.PeerOnly() {
-				if (harness.Procs{}).Alive(sub.Window.PID, sub.Window.Started) && !channelsOn(cmd.Context(), sub.Window.PID) {
-					return fmt.Errorf("session %s has no working channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox and run `cci subscribe`, or wait with a Monitor over `cci watch`", holder.Session, sub.Window.PID)
-				}
-				return nil
-			}
-			if cf.forLane == "" {
-				if window, werr := thisWindow(cmd.Context()); werr == nil && !channelsOn(cmd.Context(), window.PID) {
-					return fmt.Errorf("session %s has no channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox and run `cci subscribe`, or wait with a Monitor over `cci watch`", holder.Session, window.PID)
-				}
-			}
-			return fmt.Errorf("session %s has no channel subscription, so these claims wake nothing: run `cci subscribe --drive <drive> --reader <lane>` in that session", holder.Session)
+			return ensureWakeSubscription(cmd.Context(), st, holder, cf.forLane)
 		}),
 	}
 	cf.register(cmd)
 	return cmd
+}
+
+func ensureWakeSubscription(ctx context.Context, st *store.Store, holder store.PeerKey, forLane string) error {
+	sub, subscribed, err := st.SessionSubscription(ctx, holder.Session)
+	if err != nil {
+		return err
+	}
+	if subscribed {
+		if (harness.Procs{}).Alive(sub.Window.PID, sub.Window.Started) && !channelsOn(ctx, sub.Window.PID) {
+			return fmt.Errorf("session %s has no working channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session, sub.Window.PID)
+		}
+		if !sub.PeerOnly() || forLane != "" {
+			return nil
+		}
+		window, werr := thisWindow(ctx)
+		if werr != nil || window == sub.Window {
+			return nil
+		}
+		if !channelsOn(ctx, window.PID) {
+			return fmt.Errorf("session %s has no channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session, window.PID)
+		}
+		_, err = st.Subscribe(ctx, store.PeerMail(holder.Session, window))
+		return err
+	}
+	var window store.Window
+	if forLane == "" {
+		if w, werr := thisWindow(ctx); werr == nil {
+			window = w
+		}
+	} else if p, perr := st.Peer(ctx, holder); perr == nil && (harness.Procs{}).Alive(p.PID, p.PIDStarted) {
+		window = store.Window{PID: p.PID, Started: p.PIDStarted}
+	}
+	if window.PID != 0 {
+		if !channelsOn(ctx, window.PID) {
+			return fmt.Errorf("session %s has no channel subscription: window %d was not launched with --channels plugin:cc-inbox@cc-inbox, so no record will ever wake it; start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session, window.PID)
+		}
+		_, err = st.Subscribe(ctx, store.PeerMail(holder.Session, window))
+		return err
+	}
+	return fmt.Errorf("session %s has no channel subscription, so these claims wake nothing: start Claude Code with --channels plugin:cc-inbox@cc-inbox, or wait with a Monitor over `cci watch`", holder.Session)
 }
 
 func postOpened(ctx context.Context, st *store.Store, holder store.PeerKey, prs []store.PR) error {
@@ -817,19 +979,24 @@ func resolveRecipients(ctx context.Context, st *store.Store, drive string, to []
 }
 
 func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string, error) {
+	addr, _, err := lookupPeer(ctx, st, t, target)
+	return addr, err
+}
+
+func lookupPeer(ctx context.Context, st *store.Store, t, target string) (string, peers.View, error) {
 	origin, rest := store.SplitPeer(target)
 	if origin == "" || origin == st.Self() {
 		origin = peers.LocalOrigin
 	}
 	session, agent, _ := strings.Cut(rest, "/")
 	if origin != peers.LocalOrigin && agent == "" && (isFullUUID(session) || steer.IsFullCloudAgentID(session)) {
-		return store.PeerAddressOn(origin, session), nil
+		return store.PeerAddressOn(origin, session), peers.View{}, nil
 	}
 	v, err := onePeer(ctx, st, peers.Filter{Origin: origin, Session: session, Agent: agent, Root: agent == ""})
 	if errors.Is(err, sql.ErrNoRows) && origin == peers.LocalOrigin && agent == "" && steer.IsFullCloudAgentID(session) {
 		v, err = onePeer(ctx, st, peers.Filter{Session: session, Root: true})
 		if errors.Is(err, sql.ErrNoRows) {
-			return store.PeerAddress(session), nil
+			return store.PeerAddress(session), peers.View{}, nil
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -842,15 +1009,15 @@ func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string
 		v, err = onePeer(ctx, st, peers.Filter{Origin: origin, Session: self.Session, Agent: rest})
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("--to %s: no session has that id prefix or name, no agent of it that id or name, and no agent of this session that id or name; cci who --all lists them", t)
+		return "", peers.View{}, fmt.Errorf("--to %s: no session has that id prefix or name, no agent of it that id or name, and no agent of this session that id or name; cci who --all lists them", t)
 	}
 	if err != nil {
-		return "", fmt.Errorf("--to %s: %w", t, err)
+		return "", peers.View{}, fmt.Errorf("--to %s: %w", t, err)
 	}
 	if v.Origin != "" {
-		return store.PeerAddressOn(v.Origin, v.Key().String()), nil
+		return store.PeerAddressOn(v.Origin, v.Key().String()), v, nil
 	}
-	return store.PeerAddress(v.Key().String()), nil
+	return store.PeerAddress(v.Key().String()), v, nil
 }
 
 func isFullUUID(s string) bool {

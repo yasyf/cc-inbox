@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yasyf/cc-inbox/internal/cli"
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/node"
 	"github.com/yasyf/cc-inbox/internal/relay"
@@ -206,6 +208,49 @@ func TestBareShowOnAReplicaReadsThroughTheDriveItsRelayCarries(t *testing.T) {
 	routed(t, r.sprite, "d", "e")
 	if _, err := run(t, "show", "#1"); err == nil || !strings.Contains(err.Error(), "carries drives d, e; pass --drive") {
 		t.Errorf("bare show #1 on a replica routed to d and e = %v; want it to name both drives", err)
+	}
+}
+
+func TestRelayExportSyncAndSeedDeriveDriveWithoutFlag(t *testing.T) {
+	r := newReplica(t,
+		[]store.Record{{Lane: "root", Kind: kinds.Decision, Text: "older record"}},
+		[]store.Record{{Lane: "root", Kind: kinds.Decision, Text: "newer record"}})
+	t.Setenv("CLAUDE_LONG_RUNNING_DRIVE", "")
+
+	t.Setenv("CCI_HOME", r.mac.HomeDir())
+	var exported, errBuf bytes.Buffer
+	exportCmd := cli.NewRootCmd()
+	exportCmd.SetOut(&exported)
+	exportCmd.SetErr(&errBuf)
+	exportCmd.SetArgs([]string{"relay", "export"})
+	if err := exportCmd.Execute(); err != nil || exported.Len() == 0 {
+		t.Fatalf("relay export without --drive = %d bytes, %q, %v", exported.Len(), errBuf.String(), err)
+	}
+
+	t.Setenv("CCI_HOME", r.sprite.HomeDir())
+	routed(t, r.sprite, "d")
+	var seedOut, seedErr bytes.Buffer
+	seedCmd := cli.NewRootCmd()
+	seedCmd.SetIn(bytes.NewReader(exported.Bytes()))
+	seedCmd.SetOut(&seedOut)
+	seedCmd.SetErr(&seedErr)
+	seedCmd.SetArgs([]string{"relay", "seed"})
+	if err := seedCmd.Execute(); err != nil || !strings.Contains(seedOut.String(), "default d:") {
+		t.Fatalf("relay seed without --drive = %q, %q, %v", seedOut.String(), seedErr.String(), err)
+	}
+	if n := held(t, r.sprite); n != 2 {
+		t.Fatalf("replica holds %d records after seed, want 2", n)
+	}
+
+	testutil.Post(t, r.mac, store.Record{Lane: "root", Kind: kinds.Decision, Text: "synced without flag"})
+	r.push(t)
+	if out, err := run(t, "relay", "sync"); err != nil || !strings.Contains(out, "default d: 1 new") {
+		t.Fatalf("relay sync without --drive = %q, %v", out, err)
+	}
+
+	routed(t, r.sprite, "d", "e")
+	if _, err := run(t, "relay", "sync"); err == nil || !strings.Contains(err.Error(), "carries drives d, e; pass --drive") {
+		t.Fatalf("relay sync on two routed drives without --drive = %v; want multi-drive refusal", err)
 	}
 }
 

@@ -222,3 +222,103 @@ func TestSubscribeRefusesUnchanneledWindowAndAcceptsBgSpareWithChannel(t *testin
 		t.Fatalf("stored default subscription = %+v %v %v", sub, ok, err)
 	}
 }
+
+func TestClaimWakeWorksWithPeerMailOrChanneledWindowWithoutSubscribe(t *testing.T) {
+	daemon := exec.Command("bash", "-c", `(exec -a "claude bg-spare" bash -c 'bash -c "echo \$\$ \$PPID; exec sleep 60" & wait') & wait`)
+	daemon.Args[0] = "/Users/me/.local/bin/claude"
+	daemon.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	pipe, err := daemon.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-daemon.Process.Pid, syscall.SIGKILL)
+		_ = daemon.Wait()
+	})
+	lines := bufio.NewScanner(pipe)
+	if !lines.Scan() {
+		t.Fatalf("the process tree printed no pids: %v", lines.Err())
+	}
+	var client, session int
+	if _, err := fmt.Sscan(lines.Text(), &client, &session); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	configDir := t.TempDir()
+	sessionID := "085e175a-d7bc-42e1-b209-10acc5267efc"
+	sessionsDir := filepath.Join(configDir, "sessions")
+	jobDir := filepath.Join(configDir, "jobs", sessionID[:8])
+	for _, dir := range []string{sessionsDir, jobDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sessionsDir, fmt.Sprintf("%d.json", session)), fmt.Appendf(nil, `{"pid":%d,"sessionId":%q,"kind":"bg"}`, session, sessionID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(jobDir, "state.json")
+	if err := os.WriteFile(statePath, []byte(`{"respawnFlags":["--channels","plugin:cc-inbox@cc-inbox"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(context.Background(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	cwd := t.TempDir()
+	runAs := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := NewRootCmd()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		ctx := context.WithValue(harness.WithConfigDir(context.Background(), configDir), invocationKey{}, &invocation{
+			pid: client,
+			cwd: cwd,
+			env: map[string]string{
+				"CCI_HOME":               home,
+				"CLAUDE_CONFIG_DIR":      configDir,
+				"CLAUDE_CODE_SESSION_ID": sessionID,
+			},
+			st: st,
+		})
+		return out.String(), cmd.ExecuteContext(ctx)
+	}
+
+	window, err := windowOf(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Subscribe(context.Background(), store.PeerMail(sessionID, window)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runAs("claim", "--stack", "api/plat-usw2-prod", "--wake"); err != nil || out != "owns stack:api/plat-usw2-prod\n" {
+		t.Fatalf("claim --wake with PeerMail subscription = %q, %v", out, err)
+	}
+
+	if _, err := st.Unsubscribe(context.Background(), window); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runAs("claim", "--stack", "sandsql/plat-usw2-staging", "--wake"); err != nil || out != "owns stack:sandsql/plat-usw2-staging\n" {
+		t.Fatalf("claim --wake in an unsubscribed channeled window = %q, %v", out, err)
+	}
+	sub, ok, err := st.SessionSubscription(context.Background(), sessionID)
+	if err != nil || !ok || !sub.PeerOnly() || sub.Window != window {
+		t.Fatalf("subscription created by claim --wake = %+v %v %v; want PeerMail for %+v", sub, ok, err, window)
+	}
+
+	if err := os.WriteFile(statePath, []byte(`{"respawnFlags":["--name","no-channel"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAs("claim", "--stack", "api/plat-usw2-prod", "--wake"); err == nil {
+		t.Fatal("claim --wake succeeded when PeerMail window lacks --channels")
+	} else if !strings.Contains(err.Error(), "--channels plugin:cc-inbox@cc-inbox") || !strings.Contains(err.Error(), "cci watch") {
+		t.Fatalf("claim --wake error = %v, want launch flag and cci watch advice", err)
+	}
+}

@@ -427,6 +427,56 @@ func TestBindLaneNeverMovesABoundDriveOrLane(t *testing.T) {
 	}
 }
 
+func TestUnbindClearsDriveRootLaneAndInferredRole(t *testing.T) {
+	st, clock := open(t)
+	ctx := context.Background()
+	root := store.PeerKey{Session: "root-s"}
+	if err := st.Bind(ctx, root, "d", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Unbind(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, err := st.Binding(ctx, root); err != nil || ok {
+		t.Fatalf("Binding(root) after Unbind = %+v %v %v; want none", b, ok, err)
+	}
+	if p, err := st.Peer(ctx, root); err != nil || p.Drive != "" || p.Root || p.Lane != "" || p.Role != "session" {
+		t.Fatalf("Peer(root) after Unbind = %+v, %v; want unbound session role", p, err)
+	}
+
+	sub := store.PeerKey{Session: "root-s", Agent: "a-worker"}
+	if err := st.BindLane(ctx, sub, "d", "worker", clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Unbind(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, err := st.Binding(ctx, sub); err != nil || ok {
+		t.Fatalf("Binding(sub) after Unbind = %+v %v %v; want none", b, ok, err)
+	}
+	if p, err := st.Peer(ctx, sub); err != nil || p.Drive != "" || p.Root || p.Lane != "" || p.Role != "agent" {
+		t.Fatalf("Peer(sub) after Unbind = %+v, %v; want unbound agent role", p, err)
+	}
+
+	desk := store.PeerKey{Session: "desk-s"}
+	if _, err := st.Announce(ctx, store.Peer{Session: desk.Session, Role: "desk"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Bind(ctx, desk, "d", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Unbind(ctx, desk); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := st.Peer(ctx, desk); err != nil || p.Drive != "" || p.Role != "desk" {
+		t.Fatalf("Peer(desk) after Unbind = %+v, %v; want explicit desk role kept", p, err)
+	}
+
+	if err := st.Unbind(ctx, store.PeerKey{Session: "never-bound"}); err != nil {
+		t.Fatalf("Unbind(never-bound) = %v", err)
+	}
+}
+
 func TestDeploymentRefsCloseOnlyMatchingLaterBlocks(t *testing.T) {
 	st, c := open(t)
 	ctx := context.Background()

@@ -177,7 +177,7 @@ func (f *tailFlags) runOpen(ctx context.Context, cmd *cobra.Command, st *store.S
 	if lane == "" {
 		switch {
 		case bound && b.Drive != drive:
-			return fmt.Errorf("--open needs --to <lane>: this thread is bound as no lane of %s", drive)
+			lane = "root"
 		case bound && b.Lane != "":
 			lane = b.Lane
 		default:

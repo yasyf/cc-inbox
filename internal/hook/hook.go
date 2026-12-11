@@ -238,7 +238,7 @@ func subscribePeerMail(ctx context.Context, st *store.Store, session string, win
 }
 
 func peerMailLine(session string) string {
-	return "cci subscribed this window to the records addressed to " + store.PeerAddress(session) + " from every drive, so one wakes this session over the cci channel; cci subscribe --reader <lane> replaces it with a lane's mail.\n"
+	return "cci subscribed this window to the records addressed to " + store.PeerAddress(session) + " and its claims from every drive, so one wakes this session over the cci channel; cci subscribe --reader <lane> replaces it with a lane's mail.\n"
 }
 
 // keepSubscribedLane binds a root thread with no lane, such as the one a

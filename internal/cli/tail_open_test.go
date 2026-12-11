@@ -70,8 +70,8 @@ func TestTailOpenListsTheAsksTheBoundLaneOwes(t *testing.T) {
 	if out, err := run(t, "tail", "--open", "--mail", "--lane", "api"); err == nil || !strings.Contains(err.Error(), "--open does not support --lane, --mail") {
 		t.Fatalf("tail --open --mail --lane = %q, %v; want both refused", out, err)
 	}
-	if out, err := run(t, "tail", "--open", "--drive", "other"); err == nil || !strings.Contains(err.Error(), "--open needs --to <lane>") {
-		t.Fatalf("tail --open on a drive this thread is not bound to = %q, %v", out, err)
+	if out, err := run(t, "tail", "--open", "--drive", "other"); err != nil || !strings.Contains(out, "open asks addressed to root") {
+		t.Fatalf("tail --open on a drive this thread is not bound to = %q, %v; want root's open asks", out, err)
 	}
 }
 

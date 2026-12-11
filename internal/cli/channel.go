@@ -248,7 +248,7 @@ func newMCPCmd() *cobra.Command {
 	return cmd
 }
 
-const toolsInstructions = "This MCP server holds cci's tools: post, read, inbox, find, close, who and digest write and read the drive's records, as cci in Bash does. Records for this session arrive from the separate cc-inbox channel server as <channel source=\"" + channel.Source + "\"> tags once it runs cci subscribe."
+const toolsInstructions = "This MCP server holds cci's tools: post, read, inbox, find, close, who and digest write and read the drive's records, as cci in Bash does. Records for this session arrive from the separate cc-inbox channel server as <channel source=\"" + channel.Source + "\"> tags for peer mail, claims, and any lane cci subscribe adds."
 
 var (
 	errNoSession    = errors.New("run this from a Claude Code session: no claude ancestor process or " + sessionEnv)
@@ -349,7 +349,7 @@ func channelArgs(args []string) []string {
 
 func describe(sub store.Subscription) string {
 	if sub.PeerOnly() {
-		return "the records addressed to " + store.PeerAddress(sub.Session) + " from every drive, nothing else"
+		return "the records addressed to " + store.PeerAddress(sub.Session) + " and its claims from every drive"
 	}
 	followed := make([]string, len(sub.Follow))
 	for i, f := range sub.Follow {
