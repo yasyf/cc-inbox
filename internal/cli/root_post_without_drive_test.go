@@ -117,8 +117,12 @@ func TestUnboundRootSessionPostsToAddressedLaneAndRepliesWithoutFlags(t *testing
 		if r.Re != tc.wantRe {
 			t.Errorf("%s: got re=%d, want %d", tc.name, r.Re, tc.wantRe)
 		}
-		if !slices.Equal(r.Resolves, tc.wantResolves) {
-			t.Errorf("%s: got resolves=%v, want %v", tc.name, r.Resolves, tc.wantResolves)
+		resolves := r.AlsoResolves
+		if r.Resolves != 0 {
+			resolves = append([]int64{r.Resolves}, resolves...)
+		}
+		if !slices.Equal(resolves, tc.wantResolves) {
+			t.Errorf("%s: got resolves=%v, want %v", tc.name, resolves, tc.wantResolves)
 		}
 		if len(tc.wantTo) > 0 && !slices.Equal(r.To, tc.wantTo) {
 			t.Errorf("%s: got to=%v, want %v", tc.name, r.To, tc.wantTo)
