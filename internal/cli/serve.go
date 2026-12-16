@@ -235,8 +235,10 @@ func newHookCmd() *cobra.Command {
 				if err := hook.SessionStart(cmd.Context(), st, p, window, windowErr == nil && channelsOn(cmd.Context(), window.PID), cmd.OutOrStdout()); err != nil {
 					return err
 				}
-				if err := errors.Join(windowErr, ensureNewestDaemon(cmd.Context())); err != nil {
-					slog.Warn("cci session-start delivered its records but could not refresh the daemon", "err", err)
+				if getenv(cmd.Context(), homeEnv) == "" {
+					if err := errors.Join(windowErr, ensureNewestDaemon(cmd.Context())); err != nil {
+						slog.Warn("cci session-start delivered its records but could not refresh the daemon", "err", err)
+					}
 				}
 				return nil
 			}),

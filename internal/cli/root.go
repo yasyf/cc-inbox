@@ -33,6 +33,10 @@ import (
 const (
 	cciSessionEnv         = "CCI_SESSION_ID"
 	grokSessionEnv        = "GROK_SESSION_ID"
+	piSessionEnv          = "PI_SESSION_ID"
+	piProjectDirEnv       = "PI_PROJECT_DIR"
+	piChannelSocketEnv    = "PI_CHANNEL_SOCKET"
+	piSessionsDirEnv      = "PI_CC_SESSIONS_DIR"
 	sessionEnv            = "CLAUDE_CODE_SESSION_ID"
 	codexSessionEnv       = "CODEX_THREAD_ID"
 	cursorConversationEnv = "CURSOR_CONVERSATION_ID"
@@ -45,7 +49,7 @@ const (
 	homeEnv               = "CCI_HOME"
 )
 
-var errNoPeerSession = errors.New("run this from a Claude Code, Codex, or Cursor session: neither " + sessionEnv + " nor " + codexSessionEnv + " is set (nor " + cciSessionEnv + ")")
+var errNoPeerSession = errors.New("run this from a Pi, Claude Code, Codex, or Cursor session: none of " + piSessionEnv + ", " + sessionEnv + ", " + codexSessionEnv + ", or " + cciSessionEnv + " is set")
 
 func NewRootCmd() *cobra.Command {
 	root := rootCommand()
@@ -587,6 +591,7 @@ func SelfPeer(ctx context.Context) store.PeerKey {
 func resolveEnvSession(ctx context.Context) string {
 	if s := cmp.Or(
 		getenv(ctx, cciSessionEnv),
+		getenv(ctx, piSessionEnv),
 		getenv(ctx, grokSessionEnv),
 		getenv(ctx, sessionEnv),
 		getenv(ctx, codexSessionEnv),

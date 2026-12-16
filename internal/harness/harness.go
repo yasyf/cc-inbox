@@ -39,14 +39,24 @@ func (s Session) Address() string {
 	if s.Socket == "" {
 		return ""
 	}
+	if s.Kind == "pi" {
+		return "pi:" + s.Socket
+	}
 	return "uds:" + s.Socket
 }
 
-// Alive reports whether the window's process still runs: the pid exists and
-// was created when the registry says it was, to the second. The registry
-// writes procStart as ANSIC in UTC, or on Linux as the process's start time
-// in kernel ticks.
 func (s Session) Alive(procs Procs) bool {
+	if s.Kind == "pi" {
+		started, err := time.Parse(time.RFC3339Nano, s.ProcStart)
+		if err != nil {
+			return false
+		}
+		created, ok := procs.createTime(s.PID)
+		if !ok {
+			return false
+		}
+		return created <= started.UnixMilli()+2*time.Second.Milliseconds()
+	}
 	if procs.startTicks(s.PID) == s.ProcStart && s.ProcStart != "" {
 		return true
 	}
@@ -171,6 +181,11 @@ func JobFlags(ctx context.Context, pid int) ([]string, error) {
 // Transcript is the path of session's transcript under the config dir's
 // projects.
 func Transcript(ctx context.Context, session string) (string, error) {
+	if ps, ok, err := PiSessionByID(ctx, session); err != nil {
+		return "", err
+	} else if ok && ps.SessionFile != "" {
+		return ps.SessionFile, nil
+	}
 	sessions, err := Dir(ctx)
 	if err != nil {
 		return "", err
@@ -187,6 +202,15 @@ func Transcript(ctx context.Context, session string) (string, error) {
 
 // Running finds the window session runs in, when its process still runs.
 func Running(ctx context.Context, session string) (Session, bool, error) {
+	if ps, ok, err := PiSessionByID(ctx, session); err != nil {
+		return Session{}, false, err
+	} else if ok {
+		s := ps.Session()
+		if s.Alive(Procs{}) {
+			return s, true, nil
+		}
+		return Session{}, false, nil
+	}
 	dir, err := Dir(ctx)
 	if err != nil {
 		return Session{}, false, err

@@ -171,7 +171,7 @@ func serveCommand(parent context.Context, conn net.Conn, st *store.Store, home s
 	root.SetErr(replies.stderr())
 	root.SetIn(&inputStream{replies: replies})
 	env := requestEnv(request.Env)
-	err = root.ExecuteContext(channel.Hosted(context.WithValue(supervisor.WithPath(harness.WithConfigDir(ctx, env["CLAUDE_CONFIG_DIR"]), env["PATH"]), invocationKey{}, &invocation{
+	err = root.ExecuteContext(channel.Hosted(context.WithValue(supervisor.WithPath(harness.WithPiDir(harness.WithConfigDir(ctx, env["CLAUDE_CONFIG_DIR"]), env[piSessionsDirEnv]), env["PATH"]), invocationKey{}, &invocation{
 		env: env, cwd: request.Cwd, pid: request.PID, stdoutChar: request.StdoutChar, stderrIsStdout: request.StderrIsStdout, embedder: request.Embedder, st: &view,
 	}), parent))
 	if parent.Err() != nil && wire.Stream(request.Argv) && !wire.Server(request.Argv) {

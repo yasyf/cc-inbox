@@ -13,6 +13,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/spf13/cobra"
 	mcp "github.com/yasyf/cc-interact/channel"
+	"github.com/yasyf/cc-interact/delivery"
 
 	"github.com/yasyf/cc-inbox/internal/channel"
 	"github.com/yasyf/cc-inbox/internal/harness"
@@ -220,6 +221,18 @@ func newChannelCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if sock, ok, err := piChannelSocket(cmd.Context(), window.PID); err != nil {
+				return err
+			} else if ok {
+				sink, err := delivery.NewPiChannelSink(delivery.PiChannelConfig{
+					Source:     channel.Source,
+					SocketPath: sock,
+				})
+				if err != nil {
+					return err
+				}
+				return channel.ServePi(cmd.Context(), st, window, proc, sink, cmd.InOrStdin())
+			}
 			tools := channelTools()
 			if noTools {
 				tools = nil
@@ -260,7 +273,7 @@ func thisSession(ctx context.Context) (store.Window, string, error) {
 		return store.Window{}, "", errAgentChannel
 	}
 	window, err := thisWindow(ctx)
-	session := getenv(ctx, sessionEnv)
+	session := cmp.Or(getenv(ctx, piSessionEnv), getenv(ctx, sessionEnv))
 	if err != nil || session == "" {
 		return store.Window{}, "", errors.Join(errNoSession, err)
 	}
@@ -268,11 +281,42 @@ func thisSession(ctx context.Context) (store.Window, string, error) {
 }
 
 func thisWindow(ctx context.Context) (store.Window, error) {
+	if piSession := getenv(ctx, piSessionEnv); piSession != "" {
+		ps, ok, err := harness.PiSessionByID(ctx, piSession)
+		if err != nil {
+			return store.Window{}, err
+		}
+		if !ok || ps.PID <= 0 {
+			return store.Window{}, errNoSession
+		}
+		return windowOf(ps.PID)
+	}
 	pid := claudePID(ctx)
 	if pid == 0 {
 		return store.Window{}, errNoSession
 	}
 	return windowOf(pid)
+}
+
+func piChannelSocket(ctx context.Context, pid int) (string, bool, error) {
+	if sock := strings.TrimSpace(getenv(ctx, piChannelSocketEnv)); sock != "" {
+		return sock, true, nil
+	}
+	if piSession := strings.TrimSpace(getenv(ctx, piSessionEnv)); piSession != "" {
+		ps, ok, err := harness.PiSessionByID(ctx, piSession)
+		if err != nil {
+			return "", false, err
+		}
+		if ok && ps.ChannelSocket != "" {
+			return ps.ChannelSocket, true, nil
+		}
+	}
+	if ps, ok, err := harness.PiSessionByPID(ctx, pid); err != nil {
+		return "", false, err
+	} else if ok && ps.ChannelSocket != "" {
+		return ps.ChannelSocket, true, nil
+	}
+	return "", false, nil
 }
 
 func windowOf(pid int) (store.Window, error) {
@@ -288,6 +332,9 @@ func windowOf(pid int) (store.Window, error) {
 }
 
 func channelsOn(ctx context.Context, pid int) bool {
+	if _, ok, err := piChannelSocket(ctx, pid); err == nil && ok {
+		return true
+	}
 	p, err := process.NewProcess(int32(pid)) //nolint:gosec // G115: OS pids fit in int32.
 	if err != nil {
 		slog.Warn("cci channel: read claude's arguments", "pid", pid, "err", err)

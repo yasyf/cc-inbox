@@ -144,7 +144,7 @@ func prepareStdioCall(ctx context.Context, opts mcpStdioOptions, base invocation
 }
 
 func resolveStdioWorkspace(flagWorkspace string, env map[string]string, baseCwd string) string {
-	ws := cmp.Or(strings.TrimSpace(flagWorkspace), strings.TrimSpace(env[cursorProjectDirEnv]), baseCwd)
+	ws := cmp.Or(strings.TrimSpace(flagWorkspace), strings.TrimSpace(env[piProjectDirEnv]), strings.TrimSpace(env[cursorProjectDirEnv]), baseCwd)
 	if ws != "" && !filepath.IsAbs(ws) && baseCwd != "" {
 		ws = filepath.Join(baseCwd, ws)
 	}
