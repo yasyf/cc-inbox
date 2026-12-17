@@ -150,7 +150,7 @@ func ensureDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create directory %s: %w", dir, err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: 0o700 is a private directory, which needs the execute bit.
 		return fmt.Errorf("chmod directory %s: %w", dir, err)
 	}
 	return nil

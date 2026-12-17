@@ -200,7 +200,7 @@ func (c *blockingToolCatalog) HasTool(name string) bool { return name == "hold" 
 func (c *blockingToolCatalog) Call(ctx context.Context, _ string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
 	close(c.started)
 	<-ctx.Done()
-	_, c.readErr = c.st.MaxSeq(context.Background())
+	_, c.readErr = c.st.MaxSeq(context.WithoutCancel(ctx))
 	close(c.done)
 	return toolserver.CallOutcome{
 		IsError: true,

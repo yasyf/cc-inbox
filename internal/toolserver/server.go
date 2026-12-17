@@ -174,7 +174,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			continue
 		}
 		cc := s.trackConn(callBaseCtx, conn)
-		connWG.Go(func() {
+		connWG.Go(func() { //nolint:contextcheck // cc carries the connection context trackConn derived from callBaseCtx.
 			defer s.untrackConn(cc)
 			s.serveConn(cc)
 		})

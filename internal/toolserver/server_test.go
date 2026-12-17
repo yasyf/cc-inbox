@@ -68,7 +68,9 @@ func startTestServer(t *testing.T, cfg toolserver.Config) (string, *toolserver.S
 	}()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
 	})
 	return ln.SocketPath, srv, cancel, done
 }
@@ -1335,7 +1337,9 @@ func TestResultEncodingAndTransportFailures(t *testing.T) {
 		go func() { done <- srv.Serve(ctx, ln) }()
 		t.Cleanup(func() {
 			cancel()
-			<-done
+			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
 		})
 
 		sendJSON(t, clientSide, map[string]any{
