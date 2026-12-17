@@ -52,9 +52,6 @@ func ProofJoin(ctx context.Context, home string, st *store.Store, self node.Node
 	if opts.Mesh == "" {
 		opts.Mesh = relay.DefaultMesh
 	}
-	if err := relay.ValidMesh(opts.Mesh); err != nil {
-		return relay.Config{}, err
-	}
 	have, ok, err := relay.LoadConfig(home, opts.Mesh)
 	if err != nil {
 		return relay.Config{}, err
