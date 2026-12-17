@@ -1,12 +1,12 @@
 package e2e_test
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"os"
 	"testing"
 
 	"github.com/yasyf/cc-inbox/e2e"
+	"github.com/yasyf/cc-inbox/e2e/e2etest"
 )
 
 type signed struct {
@@ -96,15 +96,13 @@ func withSig(d e2e.Delegation, sig []byte) e2e.Delegation {
 }
 
 func TestControlMessageSignsName(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := e2etest.NewIdentity(t)
+	pub := id.PublicKey()
 	base := e2e.Control{
 		V:      1,
 		Type:   e2e.ControlJoined,
 		Mesh:   "m",
-		Node:   e2e.NodeID(pub),
+		Node:   id.ID(),
 		Pub:    pub,
 		Tier:   e2e.TierOwner,
 		Reason: "proof",
@@ -118,7 +116,11 @@ func TestControlMessageSignsName(t *testing.T) {
 	if got, want := string(named.Message()), string(base.Message())+"\nalice"; got != want {
 		t.Fatalf("named Message() = %q, want %q", got, want)
 	}
-	named.Sig = ed25519.Sign(priv, named.Message())
+	sig, err := id.Sign(named.Message())
+	if err != nil {
+		t.Fatal(err)
+	}
+	named.Sig = sig
 	if !named.Verify(pub) {
 		t.Fatal("signed named control failed Verify")
 	}
