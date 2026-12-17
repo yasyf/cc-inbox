@@ -50,8 +50,32 @@ jobs:
         with:
           checkout: false
 
-  release:
+  main-ci:
     needs: gate
+    if: needs.gate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          while :; do
+            run=$(gh run list -R "$REPO" --workflow ci.yml --event push --commit "$SHA" --limit 1 --json status,conclusion,url --jq '.[0] // empty')
+            if [[ -n "$run" && $(jq -r .status <<<"$run") == completed ]]; then
+              [[ $(jq -r .conclusion <<<"$run") == success ]] && exit 0
+              echo "::error::main CI for $SHA is $(jq -r .conclusion <<<"$run"): $(jq -r .url <<<"$run"); refusing to release a red main"
+              exit 1
+            fi
+            sleep 30
+          done
+
+  release:
+    needs: [gate, main-ci]
     if: needs.gate.outputs.release == 'true'
     # [release] and dispatched runs cut one release at a time, and a running one is never
     # cancelled: a newer run waits for it, then finds the commits it tagged already released.
