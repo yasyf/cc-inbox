@@ -12,7 +12,7 @@ func PublishPresence(ctx context.Context, st *store.Store) error {
 	if err != nil {
 		return err
 	}
-	var writable []string
+	writable := make([]string, 0, len(configs))
 	for _, c := range configs {
 		if c.Tier != e2e.TierPaired {
 			writable = append(writable, c.Mesh)

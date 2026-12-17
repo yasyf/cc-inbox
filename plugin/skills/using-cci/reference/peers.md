@@ -173,10 +173,23 @@ cci post --lane root --kind go --to root@release-v3 "GO on the bake"
 cci post --lane root --kind answer --resolves 36201 --to peer:b577ef71 "yes"
 ```
 
-`peer:<node>/<session>` reaches a session on another node in the mesh;
-`cci who` prints that address for every replicated session, and
+`peer:<user>/<session prefix or name>` reaches a session on any node belonging
+to `<user>` (matched exactly against stored member names across joined meshes).
+`<session prefix or name>` matches a session UUID prefix or exact session name
+across all of `<user>`'s nodes and is stored canonically as
+`peer:<node>/<session>`. When it matches several sessions for `<user>`, the
+post fails and lists the candidate addresses. When `<user>` matches no stored
+member name, `peer:<X>/<Y>` falls back to `<session>/<agent>` on this machine.
+`peer:<node>/<session>` continues to address a remote session directly; `cci who`
+prints `user=<name>` and `session=<user>/<prefix>` for replicated sessions, and
 `cci node` prints this machine's node id. A bare `peer:` names a session on
 this machine.
+
+A record addressed to `peer:<node>/...` is pushed to a writable relay mesh
+where the recipient node is a member (preferring an owner mesh), whatever the
+posting drive's routes. Replying with `--re` or closing a record that came from
+another node defaults `--to` to `peer:<origin>/<session>` so the reply crosses
+back to the origin session.
 
 The record stays in the sender's drive. The recipient's reads (`tail`,
 `watch`, the channel subscription, and a lane's hook delivery) include
@@ -188,17 +201,36 @@ the peer as `peer:<8-char prefix>`. `tail --to <lane>` reads one lane's
 addressed records only and never adds the session's own peer records.
 
 `cci announce` broadcasts a `peer` record in the session's drive, so a
-root subscribed with `--kind peer` hears a sibling join.
+root subscribed with `--kind peer` hears a sibling join, and writes a redacted
+`presence` record for each writable relay mesh. `SessionEnd` retires the
+session and refreshes presence.
 
-## Pair a machine outside the owner mesh
+## Self-join a shared relay mesh
 
-Owner hosts trust each other through synckit. Any other machine joins a mesh
-as a read-only node by pairing over the relay:
+A node with a caller-supplied proof that the relay's policy accepts joins a
+mesh directly without waiting for a pairing code:
+
+```bash
+<produce proof JSON> | cci relay join --url https://<relay URL> --mesh <mesh> --proof -
+```
+
+`cci relay join --proof <file|->` posts the proof to `POST /v1/join/proof`,
+pins the owners returned by the relay and every service member listed by
+`GET /v1/members?mesh=<mesh>` (checking each member's public key against its
+node id), and waits up to `--wait` (default 2 minutes) for any online owner's
+daemon to admit the relay-vouched `peer.joined` event and wrap the mesh's
+group key on `/v1/keys`. The relay's policy assigns the member's tier (such as
+`owner` on a read-write mesh or `paired` on a read-only feed). Rejoining from
+the same node replaces its row.
+
+## Pair a machine with a one-time code
+
+Any machine can also join a mesh as a read-only node by pairing over the relay:
 
 ```bash
 cci pair --url https://<relay URL>     # on the joining machine: prints CODE + fingerprint
 cci pair accept <CODE>                 # on an owner machine: Touch ID, here or routed
-cci peers --mesh                       # nodes with tier: self, mesh, pair, relay
+cci peers --mesh                       # nodes per mesh with tier and user label
 cci unpair <node id prefix>            # revoke and rotate the group key
 ```
 

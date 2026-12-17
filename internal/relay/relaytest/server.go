@@ -83,7 +83,8 @@ type Server struct {
 	nonces   map[string]string
 	issuers  map[string]string
 	rings    map[string]*fakeRing
-	ringDown    bool
+	ringDown bool
+
 	Pushes      [][]byte
 	Proofs      []json.RawMessage
 	ProofPolicy func(mesh string, proof json.RawMessage) (tier, email string, err error)

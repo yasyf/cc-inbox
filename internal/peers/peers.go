@@ -295,6 +295,7 @@ func resolve(ctx context.Context, st *store.Store, f Filter, lanes []string) ([]
 			views = append(views, v)
 			continue
 		}
+		v.Name = p.AgentName
 		if w, ok := windows[p.Session]; ok {
 			v.Name, v.Address, v.Status, v.Live = w.Name, w.Address(), w.Status, w.Alive(procs) && !p.Superseded
 			v.StatusAt = time.UnixMilli(w.StatusUpdatedAt).UTC()

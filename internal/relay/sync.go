@@ -819,9 +819,10 @@ func (n *Node) bestRecipientMesh(ctx context.Context, writable map[string]Config
 			continue
 		}
 		rank := 1
-		if cfg.Tier == e2e.TierOwner && string(m.Tier) == e2e.TierOwner {
+		switch {
+		case cfg.Tier == e2e.TierOwner && string(m.Tier) == e2e.TierOwner:
 			rank = 3
-		} else if cfg.Tier == e2e.TierOwner && string(m.Tier) == e2e.TierPaired {
+		case cfg.Tier == e2e.TierOwner && string(m.Tier) == e2e.TierPaired:
 			rank = 2
 		}
 		if rank > bestRank {

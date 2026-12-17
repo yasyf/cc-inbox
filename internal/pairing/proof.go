@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/yasyf/cc-inbox/e2e"
 	"github.com/yasyf/cc-inbox/internal/node"
 	"github.com/yasyf/cc-inbox/internal/relay"
 	"github.com/yasyf/cc-inbox/internal/store"
@@ -135,20 +134,12 @@ func ProofJoin(ctx context.Context, home string, st *store.Store, self node.Node
 			}
 		}
 	}
-	if err := relay.SaveConfig(home, cfg); err != nil {
-		return relay.Config{}, err
-	}
 	n, err := relay.Open(home, st, self, cfg)
 	if err != nil {
 		return relay.Config{}, err
 	}
-	if err := n.RefreshKeys(ctx); err != nil {
+	if err := n.Join(ctx); err != nil {
 		return relay.Config{}, err
-	}
-	if n.Keyring.Latest(cfg.Mesh) == 0 && cfg.Tier == e2e.TierOwner && resp.Epoch == 0 {
-		if _, err := n.Rotate(ctx); err != nil && !errors.Is(err, relay.ErrEpochTaken) {
-			return relay.Config{}, err
-		}
 	}
 	if n.Keyring.Latest(cfg.Mesh) == 0 {
 		if _, err := fmt.Fprintf(out, "admitted to mesh %s as %s; waiting for an online owner to wrap the group key\n", cfg.Mesh, cfg.Tier); err != nil {
