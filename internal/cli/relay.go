@@ -16,10 +16,12 @@ import (
 
 	"github.com/yasyf/cc-inbox/cursorcloud"
 	"github.com/yasyf/cc-inbox/e2e"
+	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/node"
 	"github.com/yasyf/cc-inbox/internal/pairing"
 	"github.com/yasyf/cc-inbox/internal/relay"
 	"github.com/yasyf/cc-inbox/internal/store"
+	"github.com/yasyf/cc-inbox/internal/supervisor"
 )
 
 func newRelayCmd() *cobra.Command {
@@ -141,7 +143,11 @@ func newRelayJoinCmd() *cobra.Command {
 					Proof:  raw,
 					Poll:   poll,
 				}, cmd.OutOrStdout())
-				return err
+				if err != nil {
+					return err
+				}
+				ensureRouterAfterJoin(cmd.Context(), st, cmd.ErrOrStderr())
+				return nil
 			}
 			have, ok, err := relay.LoadConfig(st.HomeDir(), cfg.Mesh)
 			if err != nil {
@@ -190,6 +196,7 @@ func newRelayJoinCmd() *cobra.Command {
 			if err := n.Join(cmd.Context()); err != nil {
 				return err
 			}
+			ensureRouterAfterJoin(cmd.Context(), st, cmd.ErrOrStderr())
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "joined mesh %s at %s as %s %s, group key epoch %d\n",
 				n.Config.Mesh, n.Config.URL, n.Config.Tier, id.ID(), n.Keyring.Latest(n.Config.Mesh))
 			return err
@@ -294,7 +301,11 @@ func newRelayFoundCmd() *cobra.Command {
 					return err
 				}
 			}
-			return pairing.Found(cmd.Context(), home, st, self, cfg, name, raw, cmd.OutOrStdout())
+			if err := pairing.Found(cmd.Context(), home, st, self, cfg, name, raw, cmd.OutOrStdout()); err != nil {
+				return err
+			}
+			ensureRouterAfterJoin(cmd.Context(), st, cmd.ErrOrStderr())
+			return nil
 		}),
 	}
 	cmd.Flags().StringVar(&cfg.URL, "url", "", "relay base URL")
@@ -312,6 +323,22 @@ func readProof(cmd *cobra.Command, path string) ([]byte, error) {
 		return io.ReadAll(cmd.InOrStdin())
 	}
 	return os.ReadFile(path) //nolint:gosec // G304: the operator names the proof file.
+}
+
+func ensureRouterAfterJoin(ctx context.Context, st *store.Store, stderr io.Writer) {
+	r, _, err := supervisor.EnsureRouter(ctx, st)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "cci: router not registered: %v\n", err)
+		return
+	}
+	if r.Alias == "" || os.Getenv(homeEnv) != "" {
+		return
+	}
+	if _, running, err := harness.Running(ctx, r.Session); err == nil && !running {
+		if _, err := supervisor.Launch(ctx, r); err != nil {
+			_, _ = fmt.Fprintf(stderr, "cci: router not started: %v\n", err)
+		}
+	}
 }
 
 func newRelayGrantCmd() *cobra.Command {
