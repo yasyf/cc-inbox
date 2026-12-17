@@ -159,7 +159,7 @@ func (s *Store) refIndex(ctx context.Context) error {
 
 func (s *Store) named(ctx context.Context, n NamedRef, drive string, openers bool, limit int) ([]Record, error) {
 	where, args := n.where(drive, openers)
-	query := "SELECT " + columns + " FROM records WHERE " + where + " ORDER BY seq DESC"
+	query := "SELECT " + columns + " FROM records WHERE " + where + " AND kind != 'presence' ORDER BY seq DESC"
 	if limit > 0 {
 		query += " LIMIT ?"
 		args = append(args, limit)

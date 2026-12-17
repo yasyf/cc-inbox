@@ -1268,6 +1268,9 @@ func (sel *modelSelection) matches(r *modelRow) (selected, proved bool) {
 		return false, false
 	}
 	v := sel.m.view(r)
+	if v.kind == string(kinds.Presence) {
+		return false, true
+	}
 	scoped, ok := sel.scoped(&v)
 	if !ok {
 		return false, false

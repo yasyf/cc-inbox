@@ -116,7 +116,7 @@ func (s *Store) Export(ctx context.Context, origin string, since int64, limit in
 // its stem, or the stem's generations, so a successor holds its predecessors'.
 func (s *Store) VisitDriveExports(ctx context.Context, drive string, since time.Time, lane string, visit func(Row) error) error {
 	from := "seq >= (SELECT MIN(seq) FROM records WHERE at >= ?)"
-	params := []any{drive, string(kinds.Digest), since.UnixMilli()}
+	params := []any{drive, string(kinds.Digest), string(kinds.Presence), since.UnixMilli()}
 	if lane != "" {
 		family, err := s.lanesAnswering(ctx, drive, slices.Compact([]string{lane, Stem(lane)}))
 		if err != nil {
@@ -127,7 +127,7 @@ func (s *Store) VisitDriveExports(ctx context.Context, drive string, since time.
 		from = "seq IN (SELECT seq FROM records WHERE " + from + " UNION ALL SELECT seq FROM records WHERE drive = ? AND lane IN (" + marks + ") UNION ALL SELECT source_seq FROM record_recipients WHERE address IN (" + marks + "))"
 		params = append(append(append(params, drive), toAny(family)...), toAny(family)...)
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+exportColumns+" FROM records WHERE drive = ? AND kind != ? AND "+from+" ORDER BY seq", params...)
+	rows, err := s.db.QueryContext(ctx, "SELECT "+exportColumns+" FROM records WHERE drive = ? AND kind NOT IN (?, ?) AND "+from+" ORDER BY seq", params...)
 	if err != nil {
 		return fmt.Errorf("export %s: %w", drive, err)
 	}
@@ -546,6 +546,22 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, row Row, a *Applied, rele
 	}
 	if _, err := s.insert(ctx, tx, r, Hash(r), nil); err != nil {
 		return err
+	}
+	if row.Kind == kinds.Presence {
+		var newer int
+		if err := txQueryRow(ctx, tx, "SELECT COUNT(*) FROM records WHERE origin = ? AND kind = ? AND origin_seq > ?", row.Origin, string(kinds.Presence), row.OriginSeq).Scan(&newer); err != nil {
+			return fmt.Errorf("check newer presence from %s: %w", row.Origin, err)
+		}
+		if newer == 0 {
+			var p Presence
+			if err := json.Unmarshal(row.Body, &p); err != nil {
+				return fmt.Errorf("decode presence %s/%d: %w", row.Origin, row.OriginSeq, err)
+			}
+			p.Origin = row.Origin
+			if err := s.applyPresence(ctx, tx, p); err != nil {
+				return err
+			}
+		}
 	}
 	if released {
 		a.Released++

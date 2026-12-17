@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/node"
 )
 
@@ -276,4 +277,95 @@ func scanMember(row scanner) (Member, error) {
 	}
 	m.Tier, m.At = node.Tier(tier), time.UnixMilli(at).UTC()
 	return m, nil
+}
+
+const PresenceDrive = "presence"
+
+type Presence struct {
+	Origin string    `json:"origin"`
+	At     time.Time `json:"at"`
+	Peers  []Peer    `json:"peers"`
+}
+
+func (s *Store) ExportPresence(ctx context.Context) (Presence, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+peerColumns+" FROM sessions WHERE origin IN ('', ?) AND superseded = 0 ORDER BY session, agent", s.Self())
+	peers, err := s.readPeers(rows, err)
+	if err != nil {
+		return Presence{}, err
+	}
+	for i := range peers {
+		peers[i] = peers[i].Redacted()
+	}
+	return Presence{Origin: s.Self(), At: s.Now().UTC(), Peers: peers}, nil
+}
+
+func (s *Store) ApplyPresence(ctx context.Context, p Presence) error {
+	if p.Origin == "" || p.Origin == s.Self() {
+		return fmt.Errorf("apply presence: origin %q is not another node", p.Origin)
+	}
+	tx, err := s.rw.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("apply presence from %s: %w", p.Origin, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.applyPresence(ctx, tx, p); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("apply presence from %s: %w", p.Origin, err)
+	}
+	return nil
+}
+
+func (s *Store) applyPresence(ctx context.Context, tx *sql.Tx, p Presence) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE origin = ?", p.Origin); err != nil {
+		return fmt.Errorf("clear presence from %s: %w", p.Origin, err)
+	}
+	for _, peer := range p.Peers {
+		peer = peer.Redacted()
+		tags, _ := json.Marshal(nonNil(peer.Tags))
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (session, agent, agent_name, origin, drive, root, lane, role, description, tags, cwd, repo, worktree, branch, remote, pid, pid_started, env, announced_at, seen_at, superseded)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, 0, 0, '{}', ?, ?, 0)
+ON CONFLICT (session, agent) DO NOTHING`,
+			peer.Session, peer.Agent, peer.AgentName, p.Origin, peer.Drive, peer.Root, peer.Lane, peer.Role, peer.Description, string(tags), peer.Branch, peer.Remote, unixMillis(peer.AnnouncedAt), unixMillis(peer.SeenAt)); err != nil {
+			return fmt.Errorf("insert presence peer %s from %s: %w", peer.Key(), p.Origin, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) PostPresence(ctx context.Context, meshes []string) error {
+	if len(meshes) == 0 {
+		return nil
+	}
+	p, err := s.ExportPresence(ctx)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("marshal presence: %w", err)
+	}
+	records := make([]Record, len(meshes))
+	for i, mesh := range meshes {
+		records[i] = Record{
+			Drive:  PresenceDrive,
+			Lane:   "presence",
+			Kind:   kinds.Presence,
+			At:     p.At,
+			Topic:  mesh,
+			Text:   "presence",
+			Source: "presence",
+			Body:   body,
+		}
+	}
+	_, err = s.Commit(ctx, Write{Presence: records})
+	return err
+}
+
+func unixMillis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
 }

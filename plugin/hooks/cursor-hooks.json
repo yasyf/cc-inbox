@@ -40,6 +40,12 @@
         "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook subagent-stop",
         "timeout": 10
       }
+    ],
+    "sessionEnd": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/plugin/bin/cci\" hook session-end",
+        "timeout": 10
+      }
     ]
   }
 }

@@ -338,6 +338,17 @@ func newHookCmd() *cobra.Command {
 				return hook.StopFailure(cmd.Context(), st, p)
 			}),
 		},
+		&cobra.Command{
+			Use:  "session-end",
+			Args: cobra.NoArgs,
+			RunE: withHookStore(hookRunBudget, func(cmd *cobra.Command, st *store.Store, _ []string) error {
+				p, err := hook.Read(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				return hook.SessionEnd(cmd.Context(), st, p)
+			}),
+		},
 		newPromptHookCmd(),
 	)
 	return cmd

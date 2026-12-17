@@ -18,6 +18,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/node"
+	"github.com/yasyf/cc-inbox/internal/relay"
 	"github.com/yasyf/cc-inbox/internal/render"
 	"github.com/yasyf/cc-inbox/internal/store"
 )
@@ -62,8 +63,14 @@ type Options struct {
 // a root subscribed with --kind peer hears it join.
 func Announce(ctx context.Context, st *store.Store, o Options) (store.Peer, error) {
 	p, err := announce(ctx, st, o)
-	if err != nil || !o.Speak || p.Drive == "" {
+	if err != nil {
 		return p, err
+	}
+	if err := relay.PublishPresence(ctx, st); err != nil {
+		return store.Peer{}, err
+	}
+	if !o.Speak || p.Drive == "" {
+		return p, nil
 	}
 	v, err := One(ctx, st, KeyFilter(p.Key()))
 	if err != nil {
@@ -102,10 +109,20 @@ func announce(ctx context.Context, st *store.Store, o Options) (store.Peer, erro
 			}
 		}
 	}
+	agentName := o.AgentName
+	if o.Agent == "" && agentName == "" {
+		if dir, err := harness.Dir(ctx); err == nil {
+			if windows, err := harness.CurrentSessions(dir); err == nil {
+				if w, ok := windows[o.Session]; ok && w.Name != "" {
+					agentName = w.Name
+				}
+			}
+		}
+	}
 	return st.Announce(ctx, store.Peer{
 		Session:     o.Session,
 		Agent:       o.Agent,
-		AgentName:   o.AgentName,
+		AgentName:   agentName,
 		Role:        role,
 		Description: o.Description,
 		Tags:        o.Tags,
@@ -332,7 +349,9 @@ func live(p store.Peer, now time.Time, procs harness.Procs) bool {
 	switch {
 	case p.Superseded:
 		return false
-	case p.Origin == "" && p.PID != 0:
+	case p.Origin != "":
+		return true
+	case p.PID != 0:
 		return procs.Alive(p.PID, p.PIDStarted)
 	}
 	return now.Sub(p.SeenAt) < StaleAfter
@@ -351,7 +370,7 @@ func (f Filter) matches(v View) bool {
 	}
 	q := strings.ToLower(f.Query)
 	return (f.Session == "" || strings.HasPrefix(v.Session, f.Session)) &&
-		(f.Agent == "" || v.Agent == f.Agent || v.AgentName == f.Agent) &&
+		(f.Agent == "" || v.Agent != "" && (v.Agent == f.Agent || v.AgentName == f.Agent)) &&
 		(!f.Root || v.Agent == "") &&
 		(f.Origin == "" || f.Origin == LocalOrigin && v.Origin == "" || f.Origin != LocalOrigin && v.Origin != "" && strings.HasPrefix(v.Origin, f.Origin)) &&
 		(f.Name == "" || v.Name == f.Name) &&
@@ -443,7 +462,7 @@ func (v View) ClaimLines(now time.Time) []string {
 // then the agent's name or id for a subagent or teammate.
 func (v View) Thread() string {
 	switch {
-	case v.AgentName != "":
+	case v.Agent != "" && v.AgentName != "":
 		return Short(v.Session) + "/" + v.AgentName
 	case v.Agent != "":
 		return Short(v.Session) + "/" + v.Agent

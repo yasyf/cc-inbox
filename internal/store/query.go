@@ -205,7 +205,7 @@ func (f Filter) where(self string, now time.Time) (string, []any) {
 		}
 		params = append(params, releaseRoute.drive, releaseRoute.kind, f.ClaimedBy, f.ClaimedBy)
 	}
-	clauses := []string{"(" + strings.Join(branches, " OR ") + ")"}
+	clauses := []string{"(" + strings.Join(branches, " OR ") + ")", "kind != 'presence'"}
 	if f.Origin != "" {
 		clauses = append(clauses, "origin = ?")
 		params = append(params, f.Origin)
@@ -1361,14 +1361,14 @@ func (s *Store) LaneTips(ctx context.Context, drive string, n int) ([]Record, er
 
 const laneTipsSQL = `WITH RECURSIVE lane_keys(lane) AS (
 SELECT (SELECT lane FROM records INDEXED BY records_drive_lane_score
-WHERE drive = ? AND kind != 'digest' ORDER BY lane LIMIT 1)
+WHERE drive = ? AND kind != 'digest' AND kind != 'presence' ORDER BY lane LIMIT 1)
 UNION ALL
 SELECT (SELECT lane FROM records INDEXED BY records_drive_lane_score
-WHERE drive = ? AND kind != 'digest' AND lane > lane_keys.lane ORDER BY lane LIMIT 1)
+WHERE drive = ? AND kind != 'digest' AND kind != 'presence' AND lane > lane_keys.lane ORDER BY lane LIMIT 1)
 FROM lane_keys WHERE lane IS NOT NULL
 ), winners(seq) AS (
 SELECT (SELECT seq FROM records INDEXED BY records_drive_lane_score
-WHERE drive = ? AND lane = lane_keys.lane AND kind != 'digest'
+WHERE drive = ? AND lane = lane_keys.lane AND kind != 'digest' AND kind != 'presence'
 ORDER BY at * 1000000 + seq DESC, seq ASC LIMIT 1)
 FROM lane_keys WHERE lane IS NOT NULL
 )
