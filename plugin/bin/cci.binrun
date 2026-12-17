@@ -3,46 +3,46 @@
   "schema": 1,
   "name": "cci",
   "kind": "release-binary",
-  "version": {"static": "0.63.2"},
+  "version": {"static": "0.63.3"},
   "platforms": {
     "macos-aarch64": {
-      "size": 8845629,
+      "size": 8942448,
       "hash": "sha256",
-      "digest": "1491acf9740ba7851f622b491dbc09c632bcfb126234be97ee5c537c821e2557",
+      "digest": "85f1546b66abcd94072ab7a6fb9678140955ac2fe57a66dba1a800fb3c3e39f8",
       "format": "tar.gz",
       "path": "cci",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.2", "name": "cci_0.63.2_darwin_arm64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.3", "name": "cci_0.63.3_darwin_arm64.tar.gz"}
       ]
     },
     "macos-x86_64": {
-      "size": 9560133,
+      "size": 9672673,
       "hash": "sha256",
-      "digest": "9fddb2a0a947f19f189350862714559647d98a21cc31c103fc3882292ae4fa7e",
+      "digest": "91a4e2c144ec885dc85b7708caf39fd16cee0f4677adf2c901518b629ca76e90",
       "format": "tar.gz",
       "path": "cci",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.2", "name": "cci_0.63.2_darwin_amd64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.3", "name": "cci_0.63.3_darwin_amd64.tar.gz"}
       ]
     },
     "linux-x86_64": {
-      "size": 9377699,
+      "size": 9485465,
       "hash": "sha256",
-      "digest": "b5a00334022f331839d4692addb368f060241194dd482d74ca75565a30bf608f",
+      "digest": "c3f1f4dcfad14c709eab14c3364c3b3f1bc4ef962b6404f783c1aacdb9fe75b2",
       "format": "tar.gz",
       "path": "cci",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.2", "name": "cci_0.63.2_linux_amd64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.3", "name": "cci_0.63.3_linux_amd64.tar.gz"}
       ]
     },
     "linux-aarch64": {
-      "size": 8645379,
+      "size": 8740064,
       "hash": "sha256",
-      "digest": "629744f25dff74d9264965a5aec10d3374ccd664a1b84b17048b9a89cf798a90",
+      "digest": "7c168e0709b00742e2ba148c87c63ed1501d4c61ce39b21ca0e273d4be168d73",
       "format": "tar.gz",
       "path": "cci",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.2", "name": "cci_0.63.2_linux_arm64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-inbox", "tag": "v0.63.3", "name": "cci_0.63.3_linux_arm64.tar.gz"}
       ]
     }
   }
