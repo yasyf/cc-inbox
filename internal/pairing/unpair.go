@@ -125,19 +125,33 @@ func admit(ctx context.Context, home string, st *store.Store, self e2e.Identity,
 		slog.Warn("peer.joined refused", "node", c.Node, "mesh", c.Mesh, "why", why)
 		return nil
 	}
-	if c.Grant == nil {
-		return refuse("no owner grant")
-	}
 	if node.IDOf(c.Pub) != c.Node {
 		return refuse("key does not match the node id")
-	}
-	granted, err := time.Parse(time.RFC3339Nano, c.Grant.At)
-	if err != nil {
-		return refuse("grant time " + c.Grant.At + " is not RFC 3339")
 	}
 	revoked, err := loadRevoked(home, c.Mesh)
 	if err != nil {
 		return err
+	}
+	if c.Reason == "proof" && c.Grant == nil {
+		tier := node.Tier(c.Tier)
+		if tier != node.TierOwner && tier != node.TierService && tier != node.TierPaired {
+			return refuse("unknown tier " + c.Tier)
+		}
+		joined, err := time.Parse(time.RFC3339Nano, c.At)
+		if err != nil {
+			return refuse("control time " + c.At + " is not RFC 3339")
+		}
+		if at, ok := revoked[c.Node]; ok && !joined.After(at) {
+			return refuse("join predates the node's unpairing at " + at.Format(time.RFC3339Nano))
+		}
+		return st.PutMember(ctx, store.Member{Mesh: c.Mesh, Node: c.Node, PublicKey: c.Pub, Name: c.Name, Tier: tier, Via: viaRelay, By: c.By, At: st.Now()})
+	}
+	if c.Grant == nil {
+		return refuse("no owner grant")
+	}
+	granted, err := time.Parse(time.RFC3339Nano, c.Grant.At)
+	if err != nil {
+		return refuse("grant time " + c.Grant.At + " is not RFC 3339")
 	}
 	if at, ok := revoked[c.Node]; ok && !granted.After(at) {
 		return refuse("grant predates the node's unpairing at " + at.Format(time.RFC3339Nano))
