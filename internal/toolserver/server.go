@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 type Config struct {
@@ -44,10 +46,12 @@ type Server struct {
 	upgradeInterval  time.Duration
 	onUpgrade        func()
 
-	mu       sync.Mutex
-	conns    map[*clientConn]struct{}
-	draining atomic.Bool
-	notifyWG sync.WaitGroup
+	mu        sync.Mutex
+	conns     map[*clientConn]struct{}
+	draining  atomic.Bool
+	notifyWG  sync.WaitGroup
+	forceCh   chan struct{}
+	forceOnce sync.Once
 }
 
 type clientConn struct {
@@ -81,7 +85,14 @@ func New(cfg Config) *Server {
 		upgradeInterval:  cmp.Or(cfg.UpgradeInterval, DefaultUpgradeInterval),
 		onUpgrade:        cfg.OnUpgrade,
 		conns:            map[*clientConn]struct{}{},
+		forceCh:          make(chan struct{}),
 	}
+}
+
+func (s *Server) CancelCalls() {
+	s.forceOnce.Do(func() {
+		close(s.forceCh)
+	})
 }
 
 func NewExecutableWatcher(path string) (func() bool, error) {
@@ -116,7 +127,7 @@ func (s *Server) NotifyToolsChanged(reason string) {
 	for _, cc := range targets {
 		s.notifyWG.Go(func() {
 			if err := writeFrame(cc.netConn, &cc.writeMu, msg, DefaultControlFrameBytes, s.writeTimeoutForBroadcast()); err != nil {
-				_ = cc.netConn.Close()
+				cc.abort()
 			}
 		})
 	}
@@ -141,12 +152,13 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		})
 	}
 
-	stopAccept := context.AfterFunc(serveCtx, func() {
+	var watcherWG sync.WaitGroup
+	watcherWG.Go(func() {
+		<-serveCtx.Done()
 		s.draining.Store(true)
 		_ = ln.Close()
 		s.closeIdleConns()
 	})
-	defer stopAccept()
 
 	var acceptErr error
 	for {
@@ -168,6 +180,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		})
 	}
 
+	stopServe()
 	s.draining.Store(true)
 	s.closeIdleConns()
 
@@ -185,8 +198,14 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		forceCancelCalls()
 		s.closeAllConns()
 		<-drained
+	case <-s.forceCh:
+		drainTimer.Stop()
+		forceCancelCalls()
+		s.closeAllConns()
+		<-drained
 	}
 
+	watcherWG.Wait()
 	upgradeWG.Wait()
 	s.notifyWG.Wait()
 	return acceptErr
@@ -264,6 +283,11 @@ func (s *Server) closeAllConns() {
 	}
 }
 
+func (cc *clientConn) abort() {
+	cc.cancel()
+	_ = cc.netConn.Close()
+}
+
 func (s *Server) serveConn(cc *clientConn) {
 	defer cc.callsWG.Wait()
 	reader := bufio.NewReaderSize(cc.netConn, 64*1024)
@@ -272,12 +296,13 @@ func (s *Server) serveConn(cc *clientConn) {
 		if err != nil {
 			if errors.Is(err, errFrameTooLarge) {
 				_ = s.sendError(cc, "", "frame_too_large", err.Error(), nil, nil)
+				cc.abort()
 				return
 			}
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				cc.cancel()
+				cc.abort()
 			} else if !s.draining.Load() {
-				cc.cancel()
+				cc.abort()
 			}
 			return
 		}
@@ -286,7 +311,10 @@ func (s *Server) serveConn(cc *clientConn) {
 		}
 		var env Envelope
 		if err := json.Unmarshal(line, &env); err != nil {
-			_ = s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode envelope: %v", err), nil, nil)
+			if s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode envelope: %v", err), nil, nil) != nil {
+				cc.abort()
+				return
+			}
 			continue
 		}
 		if env.V != ProtocolVersion {
@@ -294,23 +322,28 @@ func (s *Server) serveConn(cc *clientConn) {
 				"supported_min_v": ProtocolVersion,
 				"supported_max_v": ProtocolVersion,
 			})
+			cc.abort()
 			return
 		}
+		var keepOpen bool
 		switch env.Type {
 		case "hello":
-			if !s.handleHello(cc, line) {
-				return
-			}
+			keepOpen = s.handleHello(cc, line)
 		case "health.ping":
-			s.handleHealthPing(cc, line)
+			keepOpen = s.handleHealthPing(cc, line)
 		case "tools.list":
-			s.handleToolsList(cc, line)
+			keepOpen = s.handleToolsList(cc, line)
 		case "tools.call":
-			s.handleToolsCall(cc, line)
+			keepOpen = s.handleToolsCall(cc, line)
 		case "tools.cancel":
 			s.handleToolsCancel(cc, line)
+			keepOpen = true
 		default:
-			_ = s.sendError(cc, env.ID, "unknown_type", fmt.Sprintf("unknown message type %q", env.Type), nil, nil)
+			keepOpen = s.sendError(cc, env.ID, "unknown_type", fmt.Sprintf("unknown message type %q", env.Type), nil, nil) == nil
+		}
+		if !keepOpen {
+			cc.abort()
+			return
 		}
 	}
 }
@@ -322,16 +355,13 @@ func (s *Server) handleHello(cc *clientConn, raw []byte) bool {
 	}
 	var req HelloRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode hello: %v", err), nil, nil)
-		return true
+		return s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode hello: %v", err), nil, nil) == nil
 	}
 	if req.ID == "" || req.MinV < 1 || req.MaxV < 1 || req.Client.Name == "" || req.Client.Version == "" || req.Client.PID < 1 {
-		_ = s.sendError(cc, req.ID, "invalid_request", "hello requires id, min_v>=1, max_v>=1, and client {name, version, pid>=1}", nil, nil)
-		return true
+		return s.sendError(cc, req.ID, "invalid_request", "hello requires id, min_v>=1, max_v>=1, and client {name, version, pid>=1}", nil, nil) == nil
 	}
 	if req.Client.Harness != "" && !validHarness(req.Client.Harness) {
-		_ = s.sendError(cc, req.ID, "invalid_request", fmt.Sprintf("unsupported client harness %q", req.Client.Harness), nil, nil)
-		return true
+		return s.sendError(cc, req.ID, "invalid_request", fmt.Sprintf("unsupported client harness %q", req.Client.Harness), nil, nil) == nil
 	}
 	if req.MinV > req.MaxV || req.MinV > ProtocolVersion || req.MaxV < ProtocolVersion {
 		_ = s.sendError(cc, req.ID, "unsupported_version", fmt.Sprintf("requested version range [%d,%d] excludes v%d", req.MinV, req.MaxV, ProtocolVersion), nil, map[string]any{
@@ -361,55 +391,50 @@ func (s *Server) handleHello(cc *clientConn, raw []byte) bool {
 	return writeFrame(cc.netConn, &cc.writeMu, resp, DefaultControlFrameBytes, s.writeTimeout) == nil
 }
 
-func (s *Server) handleHealthPing(cc *clientConn, raw []byte) {
+func (s *Server) handleHealthPing(cc *clientConn, raw []byte) bool {
 	if len(raw) > DefaultControlFrameBytes {
-		_ = s.sendError(cc, "", "frame_too_large", "health.ping exceeds 64 KiB control frame limit", nil, nil)
-		return
+		return s.sendError(cc, "", "frame_too_large", "health.ping exceeds 64 KiB control frame limit", nil, nil) == nil
 	}
 	var req HealthPingRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode health.ping: %v", err), nil, nil)
-		return
+		return s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode health.ping: %v", err), nil, nil) == nil
 	}
 	if req.ID == "" {
-		_ = s.sendError(cc, "", "invalid_request", "health.ping requires id", nil, nil)
-		return
+		return s.sendError(cc, "", "invalid_request", "health.ping requires id", nil, nil) == nil
 	}
-	_ = writeFrame(cc.netConn, &cc.writeMu, HealthOKResponse{
+	return writeFrame(cc.netConn, &cc.writeMu, HealthOKResponse{
 		V:        ProtocolVersion,
 		Type:     "health.ok",
 		ID:       req.ID,
 		OK:       true,
 		PID:      os.Getpid(),
 		UptimeMS: time.Since(s.startedAt).Milliseconds(),
-	}, DefaultControlFrameBytes, s.writeTimeout)
+	}, DefaultControlFrameBytes, s.writeTimeout) == nil
 }
 
-func (s *Server) handleToolsList(cc *clientConn, raw []byte) {
+func (s *Server) handleToolsList(cc *clientConn, raw []byte) bool {
 	if len(raw) > DefaultControlFrameBytes {
-		_ = s.sendError(cc, "", "frame_too_large", "tools.list exceeds 64 KiB control frame limit", nil, nil)
-		return
+		return s.sendError(cc, "", "frame_too_large", "tools.list exceeds 64 KiB control frame limit", nil, nil) == nil
 	}
 	var req ToolsListRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode tools.list: %v", err), nil, nil)
-		return
+		return s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode tools.list: %v", err), nil, nil) == nil
 	}
 	if req.ID == "" {
-		_ = s.sendError(cc, "", "invalid_request", "tools.list requires id", nil, nil)
-		return
+		return s.sendError(cc, "", "invalid_request", "tools.list requires id", nil, nil) == nil
 	}
 	tools := s.catalog.Descriptors()
 	if tools == nil {
 		tools = []ToolDescriptor{}
 	}
-	_ = writeFrame(cc.netConn, &cc.writeMu, ToolsListResponse{
+	err := writeFrame(cc.netConn, &cc.writeMu, ToolsListResponse{
 		V:         ProtocolVersion,
 		Type:      "tools.list.ok",
 		ID:        req.ID,
 		Namespace: s.catalog.Namespace(),
 		Tools:     tools,
 	}, DefaultToolFrameBytes, s.writeTimeout)
+	return s.handleFrameWriteError(cc, req.ID, "tools.list response", err)
 }
 
 func (s *Server) handleToolsCancel(cc *clientConn, raw []byte) {
@@ -433,52 +458,41 @@ func (s *Server) handleToolsCancel(cc *clientConn, raw []byte) {
 	entry.cancel()
 }
 
-func (s *Server) handleToolsCall(cc *clientConn, raw []byte) {
+func (s *Server) handleToolsCall(cc *clientConn, raw []byte) bool {
 	var req ToolsCallRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode tools.call: %v", err), nil, nil)
-		return
+		return s.sendError(cc, "", "invalid_json", fmt.Sprintf("decode tools.call: %v", err), nil, nil) == nil
 	}
 	if req.ID == "" {
-		_ = s.sendError(cc, "", "invalid_request", "tools.call requires id", nil, nil)
-		return
+		return s.sendError(cc, "", "invalid_request", "tools.call requires id", nil, nil) == nil
 	}
 	if s.draining.Load() {
-		_ = s.sendError(cc, req.ID, "session_closing", "daemon is draining for restart", boolPtr(true), nil)
-		return
+		return s.sendError(cc, req.ID, "session_closing", "daemon is draining for restart", boolPtr(true), nil) == nil
 	}
 	if req.Name == "" {
-		_ = s.sendError(cc, req.ID, "invalid_request", "tools.call requires name", nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", "tools.call requires name", nil, nil) == nil
 	}
 	if !validHarness(req.Context.Harness) {
-		_ = s.sendError(cc, req.ID, "invalid_request", fmt.Sprintf("invalid harness %q", req.Context.Harness), nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", fmt.Sprintf("invalid harness %q", req.Context.Harness), nil, nil) == nil
 	}
 	if req.Context.SessionID == "" {
-		_ = s.sendError(cc, req.ID, "invalid_request", "tools.call requires context.session_id", nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", "tools.call requires context.session_id", nil, nil) == nil
 	}
 	if req.Context.CWD == "" {
-		_ = s.sendError(cc, req.ID, "invalid_request", "tools.call requires context.cwd", nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", "tools.call requires context.cwd", nil, nil) == nil
 	}
 	if req.Context.ClientPID != nil && *req.Context.ClientPID < 1 {
-		_ = s.sendError(cc, req.ID, "invalid_request", "context.client_pid must be >= 1", nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", "context.client_pid must be >= 1", nil, nil) == nil
 	}
 	if req.Context.DeadlineUnixMS != nil && *req.Context.DeadlineUnixMS < 0 {
-		_ = s.sendError(cc, req.ID, "invalid_request", "context.deadline_unix_ms must be >= 0", nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", "context.deadline_unix_ms must be >= 0", nil, nil) == nil
 	}
 	trimmedArgs := bytes.TrimSpace(req.Arguments)
 	if len(trimmedArgs) == 0 || trimmedArgs[0] != '{' {
-		_ = s.sendError(cc, req.ID, "invalid_request", "tools.call requires arguments to be a JSON object", nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", "tools.call requires arguments to be a JSON object", nil, nil) == nil
 	}
 	if !s.catalog.HasTool(req.Name) {
-		_ = s.sendError(cc, req.ID, "unknown_tool", fmt.Sprintf("unknown tool %q", req.Name), nil, nil)
-		return
+		return s.sendError(cc, req.ID, "unknown_tool", fmt.Sprintf("unknown tool %q", req.Name), nil, nil) == nil
 	}
 
 	var (
@@ -498,15 +512,13 @@ func (s *Server) handleToolsCall(cc *clientConn, raw []byte) {
 		cc.inFlightMu.Unlock()
 		manualCancel()
 		deadlineCancel()
-		_ = s.sendError(cc, req.ID, "session_closing", "daemon is draining for restart", boolPtr(true), nil)
-		return
+		return s.sendError(cc, req.ID, "session_closing", "daemon is draining for restart", boolPtr(true), nil) == nil
 	}
 	if _, exists := cc.inFlight[req.ID]; exists {
 		cc.inFlightMu.Unlock()
 		manualCancel()
 		deadlineCancel()
-		_ = s.sendError(cc, req.ID, "invalid_request", fmt.Sprintf("duplicate in-flight request id %q", req.ID), nil, nil)
-		return
+		return s.sendError(cc, req.ID, "invalid_request", fmt.Sprintf("duplicate in-flight request id %q", req.ID), nil, nil) == nil
 	}
 	cc.inFlight[req.ID] = entry
 	cc.inFlightMu.Unlock()
@@ -542,7 +554,7 @@ func (s *Server) handleToolsCall(cc *clientConn, raw []byte) {
 				return
 			}
 			seq++
-			_ = writeFrame(cc.netConn, &cc.writeMu, ToolsProgressMessage{
+			err := writeFrame(cc.netConn, &cc.writeMu, ToolsProgressMessage{
 				V:        ProtocolVersion,
 				Type:     "tools.progress",
 				ID:       req.ID,
@@ -553,16 +565,39 @@ func (s *Server) handleToolsCall(cc *clientConn, raw []byte) {
 				Content:  update.Content,
 				Details:  update.Details,
 			}, DefaultProgressFrameBytes, s.writeTimeout)
+			if err != nil && !errors.Is(err, errFrameTooLarge) && !errors.Is(err, errFrameEncode) {
+				cc.abort()
+			}
 		}
 
-		var outcome CallOutcome
+		var (
+			outcome  CallOutcome
+			panicVal any
+		)
 		if err := callCtx.Err(); err != nil {
 			outcome = contextOutcome(entry, err)
 		} else {
-			outcome = s.catalog.Call(callCtx, req.Name, trimmedArgs, req.Context, progressFn)
-			if err := callCtx.Err(); err != nil {
-				outcome = contextOutcome(entry, err)
+			outcome, panicVal = s.callCatalog(callCtx, req.Name, trimmedArgs, req.Context, progressFn)
+			if panicVal == nil {
+				if err := callCtx.Err(); err != nil {
+					outcome = contextOutcome(entry, err)
+				}
 			}
+		}
+
+		if panicVal != nil {
+			panicMsg := truncateMessage(fmt.Sprintf("%v", panicVal), maxErrorMessageBytes)
+			slog.Error("toolserver: tool handler panicked", "tool", req.Name, "id", req.ID, "panic", panicMsg)
+			if cc.ctx.Err() != nil {
+				return
+			}
+			progressMu.Lock()
+			finished = true
+			progressMu.Unlock()
+			if s.sendError(cc, req.ID, "internal_error", fmt.Sprintf("tool %q panicked: %s", req.Name, panicMsg), boolPtr(false), nil) != nil {
+				cc.abort()
+			}
+			return
 		}
 
 		if cc.ctx.Err() != nil {
@@ -588,7 +623,7 @@ func (s *Server) handleToolsCall(cc *clientConn, raw []byte) {
 		}
 
 		elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
-		_ = writeFrame(cc.netConn, &cc.writeMu, ToolsResultMessage{
+		err := writeFrame(cc.netConn, &cc.writeMu, ToolsResultMessage{
 			V:                 ProtocolVersion,
 			Type:              "tools.result",
 			ID:                req.ID,
@@ -600,7 +635,34 @@ func (s *Server) handleToolsCall(cc *clientConn, raw []byte) {
 			Terminate:         outcome.Terminate,
 			ElapsedMS:         elapsedMS,
 		}, DefaultToolFrameBytes, s.writeTimeout)
+		if !s.handleFrameWriteError(cc, req.ID, "tool result", err) {
+			cc.abort()
+		}
 	})
+	return true
+}
+
+func (s *Server) callCatalog(ctx context.Context, name string, args json.RawMessage, callCtx ToolCallContext, progress func(ProgressUpdate)) (outcome CallOutcome, panicVal any) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicVal = r
+		}
+	}()
+	return s.catalog.Call(ctx, name, args, callCtx, progress), nil
+}
+
+func (s *Server) handleFrameWriteError(cc *clientConn, id, label string, err error) bool {
+	if err == nil {
+		return true
+	}
+	switch {
+	case errors.Is(err, errFrameTooLarge):
+		return s.sendError(cc, id, "frame_too_large", label+" exceeds maximum frame size", boolPtr(false), nil) == nil
+	case errors.Is(err, errFrameEncode):
+		return s.sendError(cc, id, "internal_error", fmt.Sprintf("encode %s: %v", label, err), boolPtr(false), nil) == nil
+	default:
+		return false
+	}
 }
 
 func contextOutcome(entry *inFlightCall, err error) CallOutcome {
@@ -644,14 +706,26 @@ func contextOutcome(entry *inFlightCall, err error) CallOutcome {
 	}
 }
 
+const maxErrorMessageBytes = 4096
+
 func (s *Server) sendError(cc *clientConn, id, code, message string, retryable *bool, details map[string]any) error {
 	return writeFrame(cc.netConn, &cc.writeMu, ErrorMessage{
 		V:         ProtocolVersion,
 		Type:      "error",
 		ID:        id,
 		Code:      code,
-		Message:   message,
+		Message:   truncateMessage(message, maxErrorMessageBytes),
 		Retryable: retryable,
 		Details:   details,
 	}, DefaultControlFrameBytes, s.writeTimeout)
+}
+
+func truncateMessage(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes] + "..."
 }

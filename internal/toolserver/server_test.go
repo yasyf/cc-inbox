@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -844,4 +847,540 @@ func TestBinaryUpgradeDrainsInFlightAndExits(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Serve did not exit after draining upgraded binary")
 	}
+}
+
+func TestHandlerPanicRecoversIntoInternalError(t *testing.T) {
+	cat := &stubCatalog{
+		ns: toolserver.ToolNamespace{Name: "cci"},
+		tools: []toolserver.ToolDescriptor{
+			{Name: "boom", Description: "panics", InputSchema: map[string]any{"type": "object"}},
+			{Name: "ok", Description: "succeeds", InputSchema: map[string]any{"type": "object"}},
+		},
+		handler: func(_ context.Context, name string, args json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+			if name == "boom" {
+				var parsed struct {
+					Huge bool `json:"huge"`
+				}
+				_ = json.Unmarshal(args, &parsed)
+				if parsed.Huge {
+					panic(strings.Repeat("P", toolserver.DefaultControlFrameBytes+1024))
+				}
+				panic("nil map write")
+			}
+			return toolserver.CallOutcome{
+				IsError: false,
+				Content: []toolserver.ContentBlock{{Type: "text", Text: "alive"}},
+			}
+		},
+	}
+
+	sockPath, _, _, _ := startTestServer(t, toolserver.Config{
+		Name:    "cci",
+		Version: "1.0.0",
+		Catalog: cat,
+	})
+	conn, reader := dialTestClient(t, sockPath)
+
+	for _, tc := range []struct {
+		id   string
+		huge bool
+	}{
+		{"tc-panic", false},
+		{"tc-huge-panic", true},
+	} {
+		sendJSON(t, conn, map[string]any{
+			"v":         1,
+			"type":      "tools.call",
+			"id":        tc.id,
+			"name":      "boom",
+			"arguments": map[string]any{"huge": tc.huge},
+			"context":   map[string]any{"harness": "pi", "session_id": "s-panic", "cwd": "/repo"},
+		})
+		res := readFrameMap(t, reader, conn)
+		assertValidProtocolFrame(t, res)
+		if res["type"] != "error" || res["id"] != tc.id || res["code"] != "internal_error" {
+			t.Fatalf("%s panic reply = %v, want internal_error error frame", tc.id, res)
+		}
+	}
+
+	sendJSON(t, conn, map[string]any{
+		"v":         1,
+		"type":      "tools.call",
+		"id":        "tc-after-panic",
+		"name":      "ok",
+		"arguments": map[string]any{},
+		"context":   map[string]any{"harness": "pi", "session_id": "s-panic", "cwd": "/repo"},
+	})
+	okRes := readFrameMap(t, reader, conn)
+	assertValidProtocolFrame(t, okRes)
+	if okRes["type"] != "tools.result" || okRes["id"] != "tc-after-panic" || okRes["is_error"] != false {
+		t.Fatalf("call after panic = %v, want success", okRes)
+	}
+}
+
+func TestCancelCallsStopsDrainBeforeTimeout(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	cat := &stubCatalog{
+		ns: toolserver.ToolNamespace{Name: "cci"},
+		tools: []toolserver.ToolDescriptor{
+			{Name: "hang", Description: "blocks", InputSchema: map[string]any{"type": "object"}},
+		},
+		handler: func(ctx context.Context, _ string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			return toolserver.CallOutcome{IsError: true, Error: &toolserver.ToolError{Code: "cancelled", Message: "cancelled"}}
+		},
+	}
+
+	sockPath, srv, cancel, done := startTestServer(t, toolserver.Config{
+		Name:         "cci",
+		Version:      "1.0.0",
+		Catalog:      cat,
+		DrainTimeout: 10 * time.Second,
+	})
+	conn, _ := dialTestClient(t, sockPath)
+	sendJSON(t, conn, map[string]any{
+		"v":         1,
+		"type":      "tools.call",
+		"id":        "tc-hang",
+		"name":      "hang",
+		"arguments": map[string]any{},
+		"context":   map[string]any{"harness": "pi", "session_id": "s-drain", "cwd": "/repo"},
+	})
+	<-started
+
+	start := time.Now()
+	cancel()
+	time.Sleep(30 * time.Millisecond)
+	srv.CancelCalls()
+
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("CancelCalls did not cancel in-flight call")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Serve did not exit promptly after CancelCalls")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("drain took %s, want well under DrainTimeout", elapsed)
+	}
+}
+
+func TestFatalProtocolErrorsCancelAndCloseBeforeJoiningCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		wantCode string
+		sendBad  func(t *testing.T, conn net.Conn)
+	}{
+		{
+			name:     "unsupported_version",
+			wantCode: "unsupported_version",
+			sendBad: func(t *testing.T, conn net.Conn) {
+				sendJSON(t, conn, map[string]any{"v": 2, "type": "health.ping", "id": "bad-v"})
+			},
+		},
+		{
+			name:     "oversized_frame",
+			wantCode: "frame_too_large",
+			sendBad: func(t *testing.T, conn net.Conn) {
+				if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				chunk := strings.Repeat("a", 1024*1024)
+				for range 33 {
+					if _, err := io.WriteString(conn, chunk); err != nil {
+						return
+					}
+				}
+				_, _ = io.WriteString(conn, "\n")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{})
+			cancelled := make(chan struct{})
+			cat := &stubCatalog{
+				ns: toolserver.ToolNamespace{Name: "cci"},
+				tools: []toolserver.ToolDescriptor{
+					{Name: "wait", Description: "blocks", InputSchema: map[string]any{"type": "object"}},
+				},
+				handler: func(ctx context.Context, _ string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+					close(started)
+					<-ctx.Done()
+					close(cancelled)
+					return toolserver.CallOutcome{IsError: true, Error: &toolserver.ToolError{Code: "cancelled", Message: "cancelled"}}
+				},
+			}
+
+			sockPath, _, _, _ := startTestServer(t, toolserver.Config{
+				Name:    "cci",
+				Version: "1.0.0",
+				Catalog: cat,
+			})
+			conn, reader := dialTestClient(t, sockPath)
+			sendJSON(t, conn, map[string]any{
+				"v":         1,
+				"type":      "tools.call",
+				"id":        "tc-inflight",
+				"name":      "wait",
+				"arguments": map[string]any{},
+				"context":   map[string]any{"harness": "pi", "session_id": "s-fatal", "cwd": "/repo"},
+			})
+			<-started
+
+			tc.sendBad(t, conn)
+
+			res := readFrameMap(t, reader, conn)
+			assertValidProtocolFrame(t, res)
+			if res["type"] != "error" || res["code"] != tc.wantCode {
+				t.Fatalf("fatal error frame = %v, want code=%s", res, tc.wantCode)
+			}
+
+			select {
+			case <-cancelled:
+			case <-time.After(time.Second):
+				t.Fatal("in-flight call was not cancelled on fatal protocol error")
+			}
+
+			if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+				t.Fatalf("read after fatal protocol error = %v, want io.EOF", err)
+			}
+		})
+	}
+}
+
+func TestListenerClosePreservesReplacedSocketInode(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ts-inode-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	sockPath := filepath.Join(dir, "cci.sock")
+	ln1, err := toolserver.ListenAt(sockPath, "cci", "1.0.0")
+	if err != nil {
+		t.Fatalf("ListenAt ln1: %v", err)
+	}
+	if err := os.Remove(sockPath); err != nil {
+		t.Fatalf("remove ln1 path: %v", err)
+	}
+
+	ln2, err := toolserver.ListenAt(sockPath, "cci", "2.0.0")
+	if err != nil {
+		t.Fatalf("ListenAt ln2: %v", err)
+	}
+	wantStat, err := os.Lstat(sockPath)
+	if err != nil {
+		t.Fatalf("lstat ln2: %v", err)
+	}
+
+	if err := ln1.Close(); err != nil {
+		t.Fatalf("ln1.Close: %v", err)
+	}
+
+	afterStat, err := os.Lstat(sockPath)
+	if err != nil {
+		t.Fatalf("ln1.Close unlinked replacement socket: %v", err)
+	}
+	if !os.SameFile(wantStat, afterStat) {
+		t.Fatal("socket inode changed after ln1.Close")
+	}
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln2.Accept()
+		if err == nil {
+			accepted <- c
+		}
+	}()
+	client, err := net.DialTimeout("unix", sockPath, time.Second)
+	if err != nil {
+		t.Fatalf("dial replacement socket after ln1.Close: %v", err)
+	}
+	_ = client.Close()
+	select {
+	case c := <-accepted:
+		_ = c.Close()
+	case <-time.After(time.Second):
+		t.Fatal("replacement listener did not accept connection")
+	}
+
+	if err := ln2.Close(); err != nil {
+		t.Fatalf("ln2.Close: %v", err)
+	}
+	if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ln2.Close did not remove its own socket: %v", err)
+	}
+}
+
+type failingListener struct {
+	err    error
+	closed atomic.Bool
+}
+
+func (l *failingListener) Accept() (net.Conn, error) {
+	if l.closed.Load() {
+		return nil, net.ErrClosed
+	}
+	return nil, l.err
+}
+
+func (l *failingListener) Close() error {
+	l.closed.Store(true)
+	return nil
+}
+
+func (l *failingListener) Addr() net.Addr {
+	return &net.UnixAddr{Name: "failing.sock", Net: "unix"}
+}
+
+func TestAcceptErrorCancelsBinaryWatcherAndSurfacesError(t *testing.T) {
+	srv := toolserver.New(toolserver.Config{
+		Name:            "cci",
+		Version:         "1.0.0",
+		Catalog:         &stubCatalog{ns: toolserver.ToolNamespace{Name: "cci"}},
+		BinaryChanged:   func() bool { return false },
+		UpgradeInterval: time.Hour,
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Serve(context.Background(), &failingListener{err: syscall.EMFILE})
+	}()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, syscall.EMFILE) {
+			t.Fatalf("Serve error = %v, want syscall.EMFILE", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Serve deadlocked waiting on binary watcher after Accept error")
+	}
+}
+
+type failOnResultConn struct {
+	net.Conn
+	failWrites atomic.Bool
+	closed     chan struct{}
+	closeOnce  sync.Once
+}
+
+func (c *failOnResultConn) Write(p []byte) (int, error) {
+	if c.failWrites.Load() && strings.Contains(string(p), `"type":"tools.result"`) {
+		return 0, io.ErrClosedPipe
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *failOnResultConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+type singleConnListener struct {
+	conn   net.Conn
+	served atomic.Bool
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *singleConnListener) Accept() (net.Conn, error) {
+	if l.served.CompareAndSwap(false, true) {
+		return l.conn, nil
+	}
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *singleConnListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *singleConnListener) Addr() net.Addr {
+	return &net.UnixAddr{Name: "pipe.sock", Net: "unix"}
+}
+
+func TestResultEncodingAndTransportFailures(t *testing.T) {
+	t.Run("oversized_and_unencodable", func(t *testing.T) {
+		cat := &stubCatalog{
+			ns: toolserver.ToolNamespace{Name: "cci"},
+			tools: []toolserver.ToolDescriptor{
+				{Name: "huge", Description: "oversized", InputSchema: map[string]any{"type": "object"}},
+				{Name: "nan", Description: "unencodable", InputSchema: map[string]any{"type": "object"}},
+				{Name: "ok", Description: "small", InputSchema: map[string]any{"type": "object"}},
+			},
+			handler: func(_ context.Context, name string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+				switch name {
+				case "huge":
+					return toolserver.CallOutcome{
+						IsError: false,
+						Content: []toolserver.ContentBlock{{Type: "text", Text: strings.Repeat("x", toolserver.DefaultToolFrameBytes+1)}},
+					}
+				case "nan":
+					return toolserver.CallOutcome{
+						IsError:           false,
+						Content:           []toolserver.ContentBlock{{Type: "text", Text: "bad"}},
+						StructuredContent: map[string]any{"v": math.NaN()},
+					}
+				default:
+					return toolserver.CallOutcome{
+						IsError: false,
+						Content: []toolserver.ContentBlock{{Type: "text", Text: "ok"}},
+					}
+				}
+			},
+		}
+
+		sockPath, _, _, _ := startTestServer(t, toolserver.Config{
+			Name:    "cci",
+			Version: "1.0.0",
+			Catalog: cat,
+		})
+		conn, reader := dialTestClient(t, sockPath)
+
+		sendJSON(t, conn, map[string]any{
+			"v":         1,
+			"type":      "tools.call",
+			"id":        "tc-huge",
+			"name":      "huge",
+			"arguments": map[string]any{},
+			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
+		})
+		hugeRes := readFrameMap(t, reader, conn)
+		assertValidProtocolFrame(t, hugeRes)
+		if hugeRes["type"] != "error" || hugeRes["id"] != "tc-huge" || hugeRes["code"] != "frame_too_large" {
+			t.Fatalf("oversized result reply = %v, want frame_too_large error", hugeRes)
+		}
+
+		sendJSON(t, conn, map[string]any{
+			"v":         1,
+			"type":      "tools.call",
+			"id":        "tc-nan",
+			"name":      "nan",
+			"arguments": map[string]any{},
+			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
+		})
+		nanRes := readFrameMap(t, reader, conn)
+		assertValidProtocolFrame(t, nanRes)
+		if nanRes["type"] != "error" || nanRes["id"] != "tc-nan" || nanRes["code"] != "internal_error" {
+			t.Fatalf("unencodable result reply = %v, want internal_error error", nanRes)
+		}
+
+		sendJSON(t, conn, map[string]any{
+			"v":         1,
+			"type":      "tools.call",
+			"id":        "tc-ok",
+			"name":      "ok",
+			"arguments": map[string]any{},
+			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
+		})
+		okRes := readFrameMap(t, reader, conn)
+		assertValidProtocolFrame(t, okRes)
+		if okRes["type"] != "tools.result" || okRes["id"] != "tc-ok" || okRes["is_error"] != false {
+			t.Fatalf("follow-up call after encoding errors = %v, want success", okRes)
+		}
+	})
+
+	t.Run("transport_failure_cancels_and_closes_connection", func(t *testing.T) {
+		siblingStarted := make(chan struct{})
+		siblingCancelled := make(chan struct{})
+		cat := &stubCatalog{
+			ns: toolserver.ToolNamespace{Name: "cci"},
+			tools: []toolserver.ToolDescriptor{
+				{Name: "wait", Description: "blocks", InputSchema: map[string]any{"type": "object"}},
+				{Name: "fast", Description: "returns immediately", InputSchema: map[string]any{"type": "object"}},
+			},
+			handler: func(ctx context.Context, name string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+				if name == "wait" {
+					close(siblingStarted)
+					<-ctx.Done()
+					close(siblingCancelled)
+					return toolserver.CallOutcome{IsError: true, Error: &toolserver.ToolError{Code: "cancelled", Message: "cancelled"}}
+				}
+				return toolserver.CallOutcome{
+					IsError: false,
+					Content: []toolserver.ContentBlock{{Type: "text", Text: "done"}},
+				}
+			},
+		}
+
+		serverSide, clientSide := net.Pipe()
+		t.Cleanup(func() {
+			_ = serverSide.Close()
+			_ = clientSide.Close()
+		})
+		wrapped := &failOnResultConn{Conn: serverSide, closed: make(chan struct{})}
+		wrapped.failWrites.Store(true)
+		ln := &singleConnListener{conn: wrapped, closed: make(chan struct{})}
+
+		srv := toolserver.New(toolserver.Config{
+			Name:    "cci",
+			Version: "1.0.0",
+			Catalog: cat,
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- srv.Serve(ctx, ln) }()
+		t.Cleanup(func() {
+			cancel()
+			<-done
+		})
+
+		sendJSON(t, clientSide, map[string]any{
+			"v":            1,
+			"type":         "hello",
+			"id":           "h-tx",
+			"min_v":        1,
+			"max_v":        1,
+			"client":       map[string]any{"name": "pi", "version": "0.1.0", "pid": os.Getpid()},
+			"capabilities": []string{"tools.call"},
+		})
+		reader := bufio.NewReader(clientSide)
+		helloOK := readFrameMap(t, reader, clientSide)
+		if helloOK["type"] != "hello.ok" {
+			t.Fatalf("hello reply = %v, want hello.ok", helloOK)
+		}
+
+		sendJSON(t, clientSide, map[string]any{
+			"v":         1,
+			"type":      "tools.call",
+			"id":        "tc-sibling",
+			"name":      "wait",
+			"arguments": map[string]any{},
+			"context":   map[string]any{"harness": "pi", "session_id": "s-tx", "cwd": "/repo"},
+		})
+		<-siblingStarted
+
+		sendJSON(t, clientSide, map[string]any{
+			"v":         1,
+			"type":      "tools.call",
+			"id":        "tc-fail-write",
+			"name":      "fast",
+			"arguments": map[string]any{},
+			"context":   map[string]any{"harness": "pi", "session_id": "s-tx", "cwd": "/repo"},
+		})
+
+		select {
+		case <-wrapped.closed:
+		case <-time.After(time.Second):
+			t.Fatal("connection was not closed after transport write failure")
+		}
+		select {
+		case <-siblingCancelled:
+		case <-time.After(time.Second):
+			t.Fatal("sibling in-flight call was not cancelled after transport write failure")
+		}
+	})
 }

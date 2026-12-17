@@ -17,7 +17,7 @@ const (
 	DefaultTimeout            = time.Duration(DefaultTimeoutMS) * time.Millisecond
 	DefaultWriteTimeout       = 5 * time.Second
 	DefaultBroadcastTimeout   = 2 * time.Second
-	DefaultDrainTimeout       = 5 * time.Second
+	DefaultDrainTimeout       = 1500 * time.Millisecond
 	DefaultUpgradeInterval    = 10 * time.Second
 )
 

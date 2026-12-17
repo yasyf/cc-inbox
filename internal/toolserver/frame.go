@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-var errFrameTooLarge = errors.New("frame exceeds maximum size")
+var (
+	errFrameTooLarge = errors.New("frame exceeds maximum size")
+	errFrameEncode   = errors.New("marshal frame")
+)
 
 func readLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
 	var buf []byte
@@ -75,7 +78,7 @@ func stripOptionalCR(line []byte) []byte {
 func writeFrame(conn net.Conn, mu *sync.Mutex, msg any, maxBytes int, timeout time.Duration) error {
 	payload, err := json.Marshal(msg)
 	if err != nil {
-		return fmt.Errorf("marshal frame: %w", err)
+		return fmt.Errorf("%w: %w", errFrameEncode, err)
 	}
 	payload = append(payload, '\n')
 	if maxBytes > 0 && len(payload) > maxBytes {

@@ -83,12 +83,15 @@ func bindSocket(sockPath, ptrPath, name, version string) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen %s: %w", sockPath, err)
 	}
+	if uln, ok := ln.(*net.UnixListener); ok {
+		uln.SetUnlinkOnClose(false)
+	}
 	if err := os.Chmod(sockPath, 0o600); err != nil {
-		return nil, errors.Join(fmt.Errorf("chmod socket %s: %w", sockPath, err), ln.Close())
+		return nil, errors.Join(fmt.Errorf("chmod socket %s: %w", sockPath, err), ln.Close(), removeIfExists(sockPath))
 	}
 	sockStat, err := os.Lstat(sockPath)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("stat bound socket %s: %w", sockPath, err), ln.Close())
+		return nil, errors.Join(fmt.Errorf("stat bound socket %s: %w", sockPath, err), ln.Close(), removeIfExists(sockPath))
 	}
 	l := &Listener{
 		Listener:    ln,
@@ -134,6 +137,13 @@ func (l *Listener) Close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func ensureDir(dir string) error {
