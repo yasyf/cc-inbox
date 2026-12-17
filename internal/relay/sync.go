@@ -485,7 +485,7 @@ func (n *Node) Join(ctx context.Context) error {
 }
 
 func (n *Node) Members(ctx context.Context) (map[string]e2e.Member, error) {
-	ms, err := n.Store.Members(ctx)
+	ms, err := n.Store.Members(ctx, n.Config.Mesh)
 	if err != nil {
 		return nil, err
 	}

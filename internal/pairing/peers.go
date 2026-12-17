@@ -19,7 +19,6 @@ type Peer struct {
 	RelayTier   node.Tier `json:"relay_tier,omitempty"`
 	Via         []string  `json:"via"`
 	Meshes      []string  `json:"meshes,omitempty"`
-	Host        string    `json:"host,omitempty"`
 	Name        string    `json:"name,omitempty"`
 	By          string    `json:"by,omitempty"`
 	At          time.Time `json:"at,omitzero"`
@@ -30,7 +29,7 @@ func (p Peer) Line(now time.Time) string {
 	if len(p.Meshes) > 0 {
 		parts = append(parts, "mesh:"+strings.Join(p.Meshes, ","))
 	}
-	for _, kv := range [][2]string{{"relay-tier", string(p.RelayTier)}, {"host", p.Host}, {"name", p.Name}, {"by", p.By}} {
+	for _, kv := range [][2]string{{"relay-tier", string(p.RelayTier)}, {"name", p.Name}, {"by", p.By}} {
 		if kv[1] != "" {
 			parts = append(parts, kv[0]+":"+kv[1])
 		}
@@ -52,16 +51,28 @@ func Peers(ctx context.Context, st *store.Store, self node.Node, cfgs []relay.Co
 	}
 	out := []Peer{{Node: self.ID(), Fingerprint: self.Fingerprint(), Tier: selfTier, Via: []string{"self"}, Meshes: selfMeshes}}
 	idx := map[string]int{self.ID(): 0}
-	members, err := st.Members(ctx)
+	members, err := st.Members(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range members {
-		if _, ok := idx[m.Node]; ok {
+		if i, ok := idx[m.Node]; ok {
+			p := &out[i]
+			if m.Node != self.ID() {
+				if !slices.Contains(p.Meshes, m.Mesh) {
+					p.Meshes = append(p.Meshes, m.Mesh)
+				}
+				if !slices.Contains(p.Via, m.Via) {
+					p.Via = append(p.Via, m.Via)
+				}
+				if p.Name == "" {
+					p.Name = m.Name
+				}
+			}
 			continue
 		}
 		idx[m.Node] = len(out)
-		p := Peer{Node: m.Node, Fingerprint: node.FingerprintOf(m.PublicKey), Tier: m.Tier, Via: []string{m.Via}, Host: m.Host, By: m.By, At: m.At}
+		p := Peer{Node: m.Node, Fingerprint: node.FingerprintOf(m.PublicKey), Tier: m.Tier, Via: []string{m.Via}, Meshes: []string{m.Mesh}, Name: m.Name, By: m.By, At: m.At}
 		out = append(out, p)
 	}
 	if !withDirectory {
@@ -77,16 +88,20 @@ func Peers(ctx context.Context, st *store.Store, self node.Node, cfgs []relay.Co
 			if !ok {
 				i = len(out)
 				idx[d.ID] = i
-				out = append(out, Peer{Node: d.ID, Fingerprint: node.FingerprintOf(d.Pub), Tier: d.Tier, By: d.By, At: d.At, Via: []string{"unpinned"}})
+				out = append(out, Peer{Node: d.ID, Fingerprint: node.FingerprintOf(d.Pub), Tier: d.Tier, Name: d.Name, By: d.By, At: d.At, Via: []string{"unpinned"}})
+			} else if d.ID != self.ID() && d.Name != "" {
+				if err := st.SetMemberName(ctx, d.ID, d.Name); err != nil {
+					return nil, err
+				}
 			}
 			p := &out[i]
-			if d.ID != self.ID() {
+			if d.ID != self.ID() && !slices.Contains(p.Meshes, cfg.Mesh) {
 				p.Meshes = append(p.Meshes, cfg.Mesh)
 			}
 			if !slices.Contains(p.Via, "relay") && d.ID != self.ID() {
 				p.Via = append(p.Via, "relay")
 			}
-			if p.Name == "" {
+			if d.Name != "" {
 				p.Name = d.Name
 			}
 			if d.Tier != p.Tier {

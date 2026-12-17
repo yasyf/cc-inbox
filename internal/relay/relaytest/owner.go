@@ -24,7 +24,7 @@ func JoinOwner(t *testing.T, s *Server, services ...e2e.Identity) (*store.Store,
 	s.AddMember(id, e2e.TierOwner)
 	for _, svc := range services {
 		s.AddMember(svc, e2e.TierService)
-		if err := st.PutMember(context.Background(), store.Member{Node: svc.ID(), PublicKey: svc.PublicKey(), Tier: node.TierService, Via: "relay", By: "test", At: time.Now()}); err != nil {
+		if err := st.PutMember(context.Background(), store.Member{Mesh: relay.DefaultMesh, Node: svc.ID(), PublicKey: svc.PublicKey(), Tier: node.TierService, Via: "relay", By: "test", At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}

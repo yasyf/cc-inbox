@@ -21,7 +21,7 @@ func Unpair(ctx context.Context, home string, st *store.Store, self node.Node, c
 	if cfg.Tier != e2e.TierOwner {
 		return store.Member{}, fmt.Errorf("pairing: only an owner node unpairs; this node joined mesh %s as %s", cfg.Mesh, cfg.Tier)
 	}
-	m, err := resolveMember(ctx, st, target)
+	m, err := resolveMember(ctx, st, cfg.Mesh, target)
 	if err != nil {
 		return store.Member{}, err
 	}
@@ -39,15 +39,20 @@ func Unpair(ctx context.Context, home string, st *store.Store, self node.Node, c
 	return m, err
 }
 
-func resolveMember(ctx context.Context, st *store.Store, target string) (store.Member, error) {
-	members, err := st.Members(ctx)
+func resolveMember(ctx context.Context, st *store.Store, mesh, target string) (store.Member, error) {
+	members, err := st.Members(ctx, mesh)
 	if err != nil {
 		return store.Member{}, err
 	}
 	target = strings.ToLower(strings.ReplaceAll(target, " ", ""))
+	seen := map[string]bool{}
 	var hits []store.Member
 	for _, m := range members {
+		if seen[m.Node] {
+			continue
+		}
 		if strings.HasPrefix(m.Node, target) || strings.HasPrefix(node.FingerprintOf(m.PublicKey), target) {
+			seen[m.Node] = true
 			hits = append(hits, m)
 		}
 	}
@@ -65,7 +70,7 @@ func forget(ctx context.Context, home string, st *store.Store, self e2e.Identity
 	if err := revoke(home, cfg.Mesh, id, at); err != nil {
 		return err
 	}
-	if _, err := st.DropMember(ctx, id); err != nil {
+	if _, err := st.DropMember(ctx, cfg.Mesh, id); err != nil {
 		return err
 	}
 	n, err := relay.Open(home, st, self, cfg)
@@ -137,9 +142,9 @@ func admit(ctx context.Context, home string, st *store.Store, self e2e.Identity,
 	if at, ok := revoked[c.Node]; ok && !granted.After(at) {
 		return refuse("grant predates the node's unpairing at " + at.Format(time.RFC3339Nano))
 	}
-	by := store.Member{Node: self.ID(), PublicKey: self.PublicKey(), Tier: node.TierOwner}
+	by := store.Member{Mesh: c.Mesh, Node: self.ID(), PublicKey: self.PublicKey(), Tier: node.TierOwner}
 	if c.Grant.By != self.ID() {
-		by, err = st.Member(ctx, c.Grant.By)
+		by, err = st.Member(ctx, c.Mesh, c.Grant.By)
 		if errors.Is(err, sql.ErrNoRows) {
 			return refuse("granted by " + c.Grant.By + ", which is not pinned here")
 		}
@@ -153,5 +158,5 @@ func admit(ctx context.Context, home string, st *store.Store, self e2e.Identity,
 	if !c.Grant.Verify(by.PublicKey, c.Mesh, c.Node, c.Pub, c.Tier) {
 		return refuse("grant signature does not verify against owner " + c.Grant.By)
 	}
-	return st.PutMember(ctx, store.Member{Node: c.Node, PublicKey: c.Pub, Tier: node.Tier(c.Tier), Via: viaPair, By: c.Grant.By, At: st.Now()})
+	return st.PutMember(ctx, store.Member{Mesh: c.Mesh, Node: c.Node, PublicKey: c.Pub, Name: c.Name, Tier: node.Tier(c.Tier), Via: viaPair, By: c.Grant.By, At: st.Now()})
 }

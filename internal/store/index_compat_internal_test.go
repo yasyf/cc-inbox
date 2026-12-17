@@ -36,15 +36,15 @@ type oldMatrixProbeResult struct {
 }
 
 func TestPhysicalIndexesKeepLogicalSchema14Fingerprint(t *testing.T) {
-	digest := sha256.Sum256([]byte(strings.Join(migrations, "\x00")))
+	digest := sha256.Sum256([]byte(strings.Join(migrations[:14], "\x00")))
 	if got := hex.EncodeToString(digest[:]); got != schema14MigrationDigest {
-		t.Fatalf("logical migration digest = %s, want %s", got, schema14MigrationDigest)
+		t.Fatalf("logical schema 14 migration digest = %s, want %s", got, schema14MigrationDigest)
 	}
-	if len(migrations) != 14 || WireFormat != 4 {
-		t.Fatalf("logical schema/wire = %d/%d, want 14/4", len(migrations), WireFormat)
+	if len(migrations) != 15 || WireFormat != 4 {
+		t.Fatalf("logical schema/wire = %d/%d, want 15/4", len(migrations), WireFormat)
 	}
-	if got := fingerprint(migrations, WireFormat); got != schema14Wire4Fingerprint {
-		t.Fatalf("schema fingerprint = %s, want %s", got, schema14Wire4Fingerprint)
+	if got := fingerprint(migrations[:14], WireFormat); got != schema14Wire4Fingerprint {
+		t.Fatalf("schema 14 fingerprint = %s, want %s", got, schema14Wire4Fingerprint)
 	}
 }
 
@@ -142,7 +142,7 @@ func TestPhysicalIndexesAllowOldAndNewStoreOpen(t *testing.T) {
 			if err := reopened.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&schema); err != nil {
 				t.Fatal(err)
 			}
-			if schema != 14 || reopened.SchemaFingerprint() != schema14Wire4Fingerprint {
+			if schema != len(migrations) || reopened.SchemaFingerprint() != fingerprint(migrations, WireFormat) {
 				t.Fatalf("reopened candidate schema/fingerprint = %d/%s, old = %d/%s", schema, reopened.SchemaFingerprint(), old.Schema, old.Fingerprint)
 			}
 			t.Logf("first=%s old_source=0b83dbc7fc55f29e552ecafb6cd2a6206d1f57b2 old_schema=%d old_fingerprint=%s physical_indexes=%d old_read_candidate_seq=%d new_read_old_seq=%d", first, old.Schema, old.Fingerprint, len(physicalIndexes), old.ReadSeq, old.PostedSeq)

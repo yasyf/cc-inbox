@@ -16,7 +16,7 @@ func TestEveryNodeNamesARecordByItsOriginNumber(t *testing.T) {
 	mac, _ := testutil.Store(t)
 	sprite, _ := testutil.Store(t)
 	sprite.SetOwner(false)
-	if err := sprite.PutMember(ctx, store.Member{Node: mac.Self(), PublicKey: mac.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()}); err != nil {
+	if err := sprite.PutMember(ctx, store.Member{Mesh: "default", Node: mac.Self(), PublicKey: mac.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	testutil.Post(t, mac, store.Record{Lane: "root", Kind: kinds.Note, Text: "warm-up"})
@@ -75,7 +75,7 @@ func TestAnOpenHoldALandingNodeReadsCarriesTheNumberTheMacResolvesToTheSameHold(
 	mac, _ := testutil.Store(t)
 	landing, _ := testutil.Store(t)
 	landing.SetOwner(false)
-	if err := landing.PutMember(ctx, store.Member{Node: mac.Self(), PublicKey: mac.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()}); err != nil {
+	if err := landing.PutMember(ctx, store.Member{Mesh: "default", Node: mac.Self(), PublicKey: mac.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	testutil.Post(t, landing, store.Record{Lane: "desk-runner", Kind: kinds.Note, Text: "landing pass 1"})

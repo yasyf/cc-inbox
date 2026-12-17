@@ -31,7 +31,7 @@ func TestABareNumberANonownerNodePrintedResolvesOnThatNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	mac, _ := testutil.Store(t)
-	if err := sprite.PutMember(t.Context(), store.Member{Node: mac.Self(), PublicKey: mac.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()}); err != nil {
+	if err := sprite.PutMember(t.Context(), store.Member{Mesh: "machine", Node: mac.Self(), PublicKey: mac.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	testutil.Post(t, mac, store.Record{Lane: "root", Kind: kinds.Note, Text: "the mac's first"})

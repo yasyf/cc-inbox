@@ -43,7 +43,7 @@ const (
 	readModelMetaFloor = 64 << 20
 	modelNoExpiry      = math.MinInt64
 	modelNone          = -1
-	readModelColumns   = "seq, origin, origin_seq, COALESCE(id, ''), drive, lane, kind, at, text, topic, recipients, re, resolves, refs, fields, expires_at, source, COALESCE(body, ''), COALESCE(also_resolves, ''), re_origin_seq, resolves_origin_seq"
+	readModelColumns   = "seq, origin, origin_seq, COALESCE(id, ''), drive, lane, kind, at, text, topic, recipients, re, resolves, refs, fields, expires_at, source, COALESCE(body, ''), COALESCE(also_resolves, ''), re_origin_seq, resolves_origin_seq, session"
 )
 
 const (
@@ -117,7 +117,7 @@ type modelMeta struct {
 type modelRow struct {
 	seq, at, expires, re, resolves, originSeq int64
 	textAt                                    int64
-	drive, lane, kind, topic, source, from    int32
+	drive, lane, kind, topic, source, from, session int32
 	addressees, refs, also                    int32
 	wrong                                     bool
 }
@@ -504,14 +504,15 @@ func (m *ReadModel) ingest(rows *sql.Rows) error {
 		origin, recipient     string
 		drive, lane, kind     string
 		topic, source         string
+		session               string
 		expires               sql.NullInt64
 	)
-	if err := rows.Scan(&seq, &origin, &originSeq, &text.id, &drive, &lane, &kind, &at, &text.text, &topic, &recipient, &re, &resolves, &text.refs, &text.fields, &expires, &source, &text.body, &text.also, &text.reOriginSeq, &text.resolvesOriginSeq); err != nil {
+	if err := rows.Scan(&seq, &origin, &originSeq, &text.id, &drive, &lane, &kind, &at, &text.text, &topic, &recipient, &re, &resolves, &text.refs, &text.fields, &expires, &source, &text.body, &text.also, &text.reOriginSeq, &text.resolvesOriginSeq, &session); err != nil {
 		return fmt.Errorf("scan a record for the read model: %w", err)
 	}
 	row := modelRow{
 		seq: seq, at: at, re: re, resolves: resolves, originSeq: originSeq, expires: modelNoExpiry, refs: modelNone, also: modelNone,
-		drive: m.intern(drive), lane: m.intern(lane), kind: m.intern(kind), topic: m.intern(topic), source: m.intern(source), from: m.intern(origin),
+		drive: m.intern(drive), lane: m.intern(lane), kind: m.intern(kind), topic: m.intern(topic), source: m.intern(source), from: m.intern(origin), session: m.intern(session),
 	}
 	if expires.Valid {
 		row.expires = expires.Int64
@@ -1638,7 +1639,7 @@ func (m *ReadModel) record(s *Store, row *modelRow, text *modelText, projection 
 	r := Record{
 		Seq: row.seq, Origin: s.local(v.from), OriginSeq: row.originSeq, ID: strings.Clone(text.id), Drive: v.drive, Lane: v.lane, Kind: kinds.Kind(v.kind),
 		At: time.UnixMilli(row.at).UTC(), Text: strings.Clone(text.text), Topic: v.topic, To: v.addressees.to, Re: row.re, Resolves: row.resolves, AlsoResolves: m.alsoOf(row),
-		Refs: meta.refs, Fields: meta.fields, Source: v.source,
+		Refs: meta.refs, Fields: meta.fields, Source: v.source, Session: m.strs[row.session],
 	}
 	if r.Origin == "" {
 		r.OriginSeq = 0

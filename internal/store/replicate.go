@@ -48,6 +48,7 @@ type Row struct {
 	Fields       Fields          `json:"fields"`
 	ExpiresAt    *time.Time      `json:"expires_at,omitempty"`
 	Source       string          `json:"source"`
+	Session      string          `json:"session,omitempty"`
 	Body         json.RawMessage `json:"body,omitempty"`
 	PathBody     string          `json:"path_body,omitempty"`
 	PathFile     []byte          `json:"path_file,omitempty"`
@@ -169,7 +170,7 @@ func (s *Store) scanExportRow(row scanner) (Row, error) {
 		Origin: s.origin(r.Origin), OriginSeq: originSeq(r), ID: r.ID,
 		Drive: r.Drive, Lane: r.Lane, Kind: r.Kind, At: r.At, Text: r.Text, Topic: r.Topic, To: r.To,
 		Re: pointer(re), Resolves: pointer(resolves), AlsoResolves: also,
-		Refs: r.Refs, Fields: r.Fields, ExpiresAt: r.ExpiresAt, Source: r.Source, Body: r.Body, PathBody: body, PathFile: file, PathExt: ext,
+		Refs: r.Refs, Fields: r.Fields, ExpiresAt: r.ExpiresAt, Source: r.Source, Session: r.Session, Body: r.Body, PathBody: body, PathFile: file, PathExt: ext,
 	}, nil
 }
 
@@ -537,7 +538,7 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, row Row, a *Applied, rele
 	r := Record{
 		Origin: row.Origin, OriginSeq: row.OriginSeq, ID: row.ID,
 		Drive: row.Drive, Lane: row.Lane, Kind: row.Kind, At: row.At, Text: row.Text, Topic: row.Topic, To: row.To,
-		Re: re, Resolves: resolves, Refs: refs, Fields: row.Fields, ExpiresAt: row.ExpiresAt, Source: row.Source, Body: row.Body,
+		Re: re, Resolves: resolves, Refs: refs, Fields: row.Fields, ExpiresAt: row.ExpiresAt, Source: row.Source, Session: row.Session, Body: row.Body,
 		reOrigin: row.Re, resolvesOrigin: row.Resolves,
 	}
 	if len(also) > 0 {

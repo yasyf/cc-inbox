@@ -57,7 +57,7 @@ func newOwners(t *testing.T, srv *relaytest.Server, n int) []*peer {
 	for _, o := range owners {
 		for _, other := range owners {
 			if other != o {
-				put(t, o, store.Member{Node: other.id.ID(), PublicKey: other.id.PublicKey(), Tier: node.TierOwner, Via: "mesh", By: "test", At: time.Now()})
+				put(t, o, store.Member{Mesh: relay.DefaultMesh, Node: other.id.ID(), PublicKey: other.id.PublicKey(), Tier: node.TierOwner, Via: "mesh", By: "test", At: time.Now()})
 			}
 		}
 	}
@@ -249,7 +249,7 @@ func texts(t *testing.T, p *peer) []string {
 
 func pinned(t *testing.T, p *peer, id string) (store.Member, bool) {
 	t.Helper()
-	m, err := p.st.Member(context.Background(), id)
+	m, err := p.st.Member(context.Background(), relay.DefaultMesh, id)
 	if err != nil {
 		return store.Member{}, false
 	}

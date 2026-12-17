@@ -45,7 +45,7 @@ func joinedNode(t *testing.T, srv *relaytest.Server, tier node.Tier) (*store.Sto
 
 func pinned(t *testing.T, on *store.Store, other *store.Store, tier node.Tier) {
 	t.Helper()
-	if err := on.PutMember(context.Background(), store.Member{Node: other.Self(), PublicKey: other.Node().PublicKey(), Tier: tier, Via: "relay", By: "test", At: time.Now()}); err != nil {
+	if err := on.PutMember(context.Background(), store.Member{Mesh: relay.DefaultMesh, Node: other.Self(), PublicKey: other.Node().PublicKey(), Tier: tier, Via: "relay", By: "test", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 }

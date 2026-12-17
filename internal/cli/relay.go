@@ -127,10 +127,10 @@ func newRelayJoinCmd() *cobra.Command {
 					cfg.Tier = have.Tier
 				}
 			}
-			if err := pinMembers(cmd, st, "owner", node.TierOwner, owners); err != nil {
+			if err := pinMembers(cmd, st, cfg.Mesh, "owner", node.TierOwner, owners); err != nil {
 				return err
 			}
-			if err := pinMembers(cmd, st, "service", node.TierService, services); err != nil {
+			if err := pinMembers(cmd, st, cfg.Mesh, "service", node.TierService, services); err != nil {
 				return err
 			}
 			n, err := relay.Open(st.HomeDir(), st, id, cfg)
@@ -375,14 +375,14 @@ func newRelayEnrollCmd() *cobra.Command {
 	return cmd
 }
 
-func pinMembers(cmd *cobra.Command, st *store.Store, flag string, tier node.Tier, keys []string) error {
+func pinMembers(cmd *cobra.Command, st *store.Store, mesh, flag string, tier node.Tier, keys []string) error {
 	for _, k := range keys {
 		pub, err := base64.StdEncoding.DecodeString(k)
 		if err != nil {
 			return fmt.Errorf("--%s %q is not base64: %w", flag, k, err)
 		}
 		if err := st.PutMember(cmd.Context(), store.Member{
-			Node: node.IDOf(pub), PublicKey: pub, Tier: tier, Via: "relay", By: "relay join --" + flag, At: time.Now(),
+			Mesh: mesh, Node: node.IDOf(pub), PublicKey: pub, Tier: tier, Via: "relay", By: "relay join --" + flag, At: time.Now(),
 		}); err != nil {
 			return err
 		}

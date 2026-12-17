@@ -52,7 +52,7 @@ func pin(t *testing.T, on *peer, others ...*peer) {
 	t.Helper()
 	for _, o := range others {
 		if err := on.st.PutMember(context.Background(), store.Member{
-			Node: o.id.ID(), PublicKey: o.id.PublicKey(), Tier: o.tier, Via: "relay", By: "test", At: time.Now(),
+			Mesh: relay.DefaultMesh, Node: o.id.ID(), PublicKey: o.id.PublicKey(), Tier: o.tier, Via: "relay", By: "test", At: time.Now(),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +184,7 @@ func TestUnwrappedNodeCannotRead(t *testing.T) {
 
 func TestRotationLocksOutDroppedMember(t *testing.T) {
 	_, a, b, c := mesh(t)
-	if _, err := a.st.DropMember(context.Background(), c.id.ID()); err != nil {
+	if _, err := a.st.DropMember(context.Background(), relay.DefaultMesh, c.id.ID()); err != nil {
 		t.Fatal(err)
 	}
 	epoch, err := a.node.Rotate(context.Background())
@@ -826,7 +826,7 @@ func TestRotateAfterIsConditional(t *testing.T) {
 
 func TestPushResealsAfterAConcurrentRotation(t *testing.T) {
 	srv, a, b, c := mesh(t)
-	if _, err := b.st.DropMember(context.Background(), c.id.ID()); err != nil {
+	if _, err := b.st.DropMember(context.Background(), relay.DefaultMesh, c.id.ID()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.node.Rotate(context.Background()); err != nil {

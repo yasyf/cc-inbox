@@ -97,7 +97,7 @@ func TestFoundJoinsAsOwnerAndEnrollsAServiceThatReadsTheGroupKey(t *testing.T) {
 	if len(consent.asks) != 1 || !slices.Equal(consent.asks[0].Argv, want) {
 		t.Fatalf("Touch ID asks = %+v, want argv %q", consent.asks, want)
 	}
-	pinned, err := founder.st.Members(context.Background())
+	pinned, err := founder.st.Members(context.Background(), relay.DefaultMesh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestFoundJoinsAsOwnerAndEnrollsAServiceThatReadsTheGroupKey(t *testing.T) {
 		t.Fatalf("founder pins %+v, want the service", pinned)
 	}
 
-	put(t, svc, store.Member{Node: founder.id.ID(), PublicKey: founder.id.PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()})
+	put(t, svc, store.Member{Mesh: relay.DefaultMesh, Node: founder.id.ID(), PublicKey: founder.id.PublicKey(), Tier: node.TierOwner, Via: "relay", By: "test", At: time.Now()})
 	n, err := relay.Open(svc.home(), svc.st, svc.id, relay.Config{URL: srv.URL, Mesh: relay.DefaultMesh, Tier: e2e.TierService})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestEnrollOwnerAdmitsOnlyAPinnedOwner(t *testing.T) {
 	founder, consent := endorsedFounder(t)
 	found(t, srv, founder)
 	stranger := newPeer(t)
-	put(t, founder, store.Member{Node: stranger.id.ID(), PublicKey: stranger.id.PublicKey(), Tier: node.TierPaired, Via: "pair", By: "test", At: time.Now()})
+	put(t, founder, store.Member{Mesh: relay.DefaultMesh, Node: stranger.id.ID(), PublicKey: stranger.id.PublicKey(), Tier: node.TierPaired, Via: "pair", By: "test", At: time.Now()})
 	opts := pairing.EnrollOptions{Target: stranger.id.ID(), Tier: node.TierOwner}
 	if _, err := pairing.Enroll(context.Background(), founder.home(), founder.st, founder.id, cfg(t, founder), consent, opts, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "not owner") {
 		t.Fatalf("Enroll(paired as owner) = %v", err)

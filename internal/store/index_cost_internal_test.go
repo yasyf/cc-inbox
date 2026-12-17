@@ -108,7 +108,7 @@ func countedColumnsStore(t *testing.T, collation string, columns ...string) *Sto
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	definitions, err := production.db.QueryContext(ctx, `SELECT type, tbl_name, sql FROM sqlite_schema
-WHERE (tbl_name IN ('meta', 'records', 'sessions', 'record_recipients', 'record_also_resolves', 'record_json_errors', 'record_closer_keys', 'record_ref_keys', 'record_root_audience_v2', 'members', 'lane_holds', 'claims', 'record_commit_prs') OR name GLOB 'incident_*') AND type IN ('table', 'index', 'trigger') AND sql IS NOT NULL
+WHERE (tbl_name IN ('meta', 'records', 'sessions', 'record_recipients', 'record_also_resolves', 'record_json_errors', 'record_closer_keys', 'record_ref_keys', 'record_root_audience_v2', 'members', 'mesh_members', 'lane_holds', 'claims', 'record_commit_prs') OR name GLOB 'incident_*') AND type IN ('table', 'index', 'trigger') AND sql IS NOT NULL
 ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`)
 	if err != nil {
 		t.Fatal(err)

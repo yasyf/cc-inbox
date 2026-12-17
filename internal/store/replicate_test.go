@@ -108,27 +108,46 @@ func TestMembers(t *testing.T) {
 	st, _ := testutil.Store(t)
 	peer, _ := testutil.Store(t)
 	pub := peer.Node().PublicKey()
-	if err := st.PutMember(ctx, store.Member{Node: "0123456789abcdef", PublicKey: pub, Tier: node.TierOwner, Via: "mesh"}); err == nil {
+	if err := st.PutMember(ctx, store.Member{Node: peer.Self(), PublicKey: pub, Tier: node.TierOwner, Via: "mesh"}); err == nil {
+		t.Fatal("PutMember() accepted an empty mesh")
+	}
+	if err := st.PutMember(ctx, store.Member{Mesh: "m", Node: "0123456789abcdef", PublicKey: pub, Tier: node.TierOwner, Via: "mesh"}); err == nil {
 		t.Fatal("PutMember() accepted an id that is not the key's")
 	}
-	if err := st.PutMember(ctx, store.Member{Node: peer.Self(), PublicKey: pub, Tier: "admin", Via: "pair"}); err == nil {
+	if err := st.PutMember(ctx, store.Member{Mesh: "m", Node: peer.Self(), PublicKey: pub, Tier: "admin", Via: "pair"}); err == nil {
 		t.Fatal("PutMember() accepted an unknown tier")
 	}
-	if err := st.PutMember(ctx, store.Member{Node: peer.Self(), PublicKey: pub, Tier: node.TierPaired, Via: "carrier-pigeon"}); err == nil {
+	if err := st.PutMember(ctx, store.Member{Mesh: "m", Node: peer.Self(), PublicKey: pub, Tier: node.TierPaired, Via: "carrier-pigeon"}); err == nil {
 		t.Fatal("PutMember() accepted an unknown via")
 	}
-	if err := st.PutMember(ctx, store.Member{Node: peer.Self(), PublicKey: pub, Tier: node.TierOwner, Via: "mesh", Host: "yasyf@forge", By: "owner"}); err != nil {
+	if err := st.PutMember(ctx, store.Member{Mesh: "m1", Node: peer.Self(), PublicKey: pub, Name: "alice", Tier: node.TierOwner, Via: "mesh", By: "owner"}); err != nil {
 		t.Fatal(err)
 	}
-	m, err := st.Member(ctx, peer.Self())
-	if err != nil || m.Tier != node.TierOwner || m.Via != "mesh" || m.Host != "yasyf@forge" || string(m.PublicKey) != string(pub) {
-		t.Fatalf("Member() = %+v, %v", m, err)
+	if err := st.PutMember(ctx, store.Member{Mesh: "m2", Node: peer.Self(), PublicKey: pub, Tier: node.TierPaired, Via: "relay", By: "owner"}); err != nil {
+		t.Fatal(err)
 	}
-	if dropped, err := st.DropMember(ctx, peer.Self()); err != nil || !dropped {
-		t.Fatalf("DropMember() = %v, %v", dropped, err)
+	m, err := st.Member(ctx, "m1", peer.Self())
+	if err != nil || m.Mesh != "m1" || m.Tier != node.TierOwner || m.Via != "mesh" || m.Name != "alice" || string(m.PublicKey) != string(pub) {
+		t.Fatalf("Member(m1) = %+v, %v", m, err)
 	}
-	if _, err := st.Member(ctx, peer.Self()); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("dropped member = %v", err)
+	m2, err := st.Member(ctx, "m2", peer.Self())
+	if err != nil || m2.Mesh != "m2" || m2.Tier != node.TierPaired || m2.Name != "alice" {
+		t.Fatalf("Member(m2) = %+v, %v", m2, err)
+	}
+	if dropped, err := st.DropMember(ctx, "m1", peer.Self()); err != nil || !dropped {
+		t.Fatalf("DropMember(m1) = %v, %v", dropped, err)
+	}
+	if _, err := st.Member(ctx, "m1", peer.Self()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("dropped m1 member = %v", err)
+	}
+	if _, err := st.Member(ctx, "m2", peer.Self()); err != nil {
+		t.Fatalf("remaining m2 member = %v", err)
+	}
+	if dropped, err := st.DropMember(ctx, "m2", peer.Self()); err != nil || !dropped {
+		t.Fatalf("DropMember(m2) = %v, %v", dropped, err)
+	}
+	if _, err := st.Member(ctx, "m2", peer.Self()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("dropped m2 member = %v", err)
 	}
 }
 
