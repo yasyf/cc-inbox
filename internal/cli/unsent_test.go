@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,5 +99,40 @@ func TestAPostTheDaemonDidNotConfirmLandsOnceHoweverOftenItIsReplayed(t *testing
 	out, err := run(t, "grep", "may already have landed", "--drive", "d1")
 	if err != nil || strings.Count(out, "may already have landed") != 1 {
 		t.Fatalf("grep for the replayed post = %q, %v; want it stored once", out, err)
+	}
+}
+
+func TestAPostWhoseStoreFailsToMigrateIsKeptAndTheNextPostStoresIt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "session-1")
+	if _, err := run(t, "post", "--drive", "d1", "--lane", "root", "--kind", "note", "--text", "before the upgrade"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(home, store.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var schema int
+	if err := db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), "PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = run(t, "post", "--drive", "d1", "--lane", "lane-a", "--kind", "note", "--to", "root", "--text", "told while the store fails its migration")
+	var down *cli.BusDown
+	if !errors.As(err, &down) || down.Path == "" {
+		t.Fatalf("a post whose store fails its migration = %v; want a BusDown naming the kept post", err)
+	}
+
+	if _, err := db.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", schema)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, "post", "--drive", "d1", "--lane", "root", "--kind", "note", "--text", "after the fix")
+	if err != nil || !strings.Contains(out, "stored 1 post(s) kept while the bus was down") {
+		t.Fatalf("the first post once the store opens = %q, %v; want it to store the kept post", out, err)
 	}
 }

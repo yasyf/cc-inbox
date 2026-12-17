@@ -399,7 +399,8 @@ var (
 	// ErrBusy reports a store another process held past the caller's deadline.
 	ErrBusy = errors.New("cci store is busy")
 	// ErrFailed reports a write SQLite failed in the store itself, such as on a
-	// corrupt or full file, rather than for anything the write holds.
+	// corrupt or full file or a store that fails to open, rather than for
+	// anything the write holds.
 	ErrFailed = errors.New("cci store failed the write")
 )
 
@@ -422,7 +423,7 @@ func Open(ctx context.Context, home string) (*Store, error) {
 	}
 	if err != nil {
 		_ = s.Close()
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrFailed, err)
 	}
 	return s, nil
 }
