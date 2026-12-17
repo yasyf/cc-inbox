@@ -115,11 +115,11 @@ type modelMeta struct {
 
 // modelRow holds no pointers, so the collector never scans the rows.
 type modelRow struct {
-	seq, at, expires, re, resolves, originSeq int64
-	textAt                                    int64
+	seq, at, expires, re, resolves, originSeq       int64
+	textAt                                          int64
 	drive, lane, kind, topic, source, from, session int32
-	addressees, refs, also                    int32
-	wrong                                     bool
+	addressees, refs, also                          int32
+	wrong                                           bool
 }
 
 type modelView struct {

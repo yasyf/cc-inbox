@@ -240,6 +240,14 @@ func TestMigratesAPopulatedSchemaFourteenStoreWithItsProjections(t *testing.T) {
 	at INTEGER NOT NULL
 )`,
 		`INSERT INTO members (node, public_key, tier, via, by, at) VALUES ('0123456789abcdef', x'01', 'owner', 'relay', 'me', 1)`,
+		"DROP TRIGGER incident_records_update",
+		"DROP TABLE incident_records",
+		legacyIncidentRecordsSQL,
+		incidentObjectSQL("incident_records_drive"),
+		incidentObjectSQL("incident_records_errors"),
+		incidentObjectSQL("incident_records_unsupported"),
+		incidentObjectSQL("incident_records_path"),
+		legacyIncidentRecordsUpdateSQL,
 		"ALTER TABLE records DROP COLUMN session",
 		"PRAGMA user_version = 14",
 	} {
@@ -256,5 +264,8 @@ func TestMigratesAPopulatedSchemaFourteenStoreWithItsProjections(t *testing.T) {
 	members, err := st.Members(ctx, "default")
 	if err != nil || len(members) != 1 || members[0].Node != "0123456789abcdef" {
 		t.Fatalf("migrated members = %+v %v", members, err)
+	}
+	if installed, err := incidentProjectionInstalled(ctx, st.db); err != nil || !installed {
+		t.Fatalf("migrated incident projection = %v, %v", installed, err)
 	}
 }
