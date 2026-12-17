@@ -3,6 +3,7 @@
 package peers
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -30,7 +31,7 @@ const StaleAfter = 15 * time.Minute
 const OrcaBinDirEnv = "ORCA_CLI_BIN_DIR"
 
 // IdentityEnv names the environment variables an announce copies into the peer's env.
-var IdentityEnv = []string{"ORCA_TERMINAL_HANDLE", OrcaBinDirEnv, "ORCA_LAUNCH_RUN", "CLAUDE_LONG_RUNNING_DRIVE", "CODEX_THREAD_ID"}
+var IdentityEnv = []string{"ORCA_TERMINAL_HANDLE", OrcaBinDirEnv, "ORCA_LAUNCH_RUN", "CLAUDE_LONG_RUNNING_DRIVE", "CODEX_THREAD_ID", "PI_SESSION_ID"}
 
 const (
 	RoleRoot     = "root"
@@ -272,6 +273,28 @@ func resolve(ctx context.Context, st *store.Store, f Filter, lanes []string) ([]
 	windows, err := readSessions(dir)
 	if err != nil {
 		return nil, err
+	}
+	v1Dir, err := harness.AgentCoreDir(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v1Windows, err := harness.AgentCoreSessions(v1Dir)
+	if err != nil {
+		return nil, err
+	}
+	for id, ac := range v1Windows {
+		s := ac.Session()
+		if prev, ok := windows[id]; ok {
+			s.Socket = cmp.Or(s.Socket, prev.Socket)
+			if !s.HasV1Name {
+				s.Name = cmp.Or(prev.Name, s.Harness)
+			}
+			s.Status = cmp.Or(s.Status, prev.Status)
+			if prev.StatusUpdatedAt > s.StatusUpdatedAt {
+				s.StatusUpdatedAt = prev.StatusUpdatedAt
+			}
+		}
+		windows[id] = s
 	}
 	now := st.Now()
 	procs := harness.Procs{}

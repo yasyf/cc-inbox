@@ -32,6 +32,8 @@ import (
 
 const (
 	cciSessionEnv         = "CCI_SESSION_ID"
+	piSessionEnv          = "PI_SESSION_ID"
+	piProjectDirEnv       = "PI_PROJECT_DIR"
 	grokSessionEnv        = "GROK_SESSION_ID"
 	sessionEnv            = "CLAUDE_CODE_SESSION_ID"
 	codexSessionEnv       = "CODEX_THREAD_ID"
@@ -613,6 +615,7 @@ func SelfPeer(ctx context.Context) store.PeerKey {
 func resolveEnvSession(ctx context.Context) string {
 	if s := cmp.Or(
 		getenv(ctx, cciSessionEnv),
+		getenv(ctx, piSessionEnv),
 		getenv(ctx, grokSessionEnv),
 		getenv(ctx, sessionEnv),
 		getenv(ctx, codexSessionEnv),
