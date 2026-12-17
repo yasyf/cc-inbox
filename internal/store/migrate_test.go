@@ -168,8 +168,12 @@ func TestMigratesMembersToMeshMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	self, err := node.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, stmt := range migrations[:14] {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.ExecContext(ctx, strings.ReplaceAll(stmt, "{self}", "'"+self.ID()+"'")); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
@@ -206,5 +210,51 @@ func TestMigratesMembersToMeshMembers(t *testing.T) {
 	got, err := st.Get(ctx, rec.Seq)
 	if err != nil || got.Session != "sess-1" {
 		t.Fatalf("stored session = %q, err = %v", got.Session, err)
+	}
+}
+
+func TestMigratesAPopulatedSchemaFourteenStoreWithItsProjections(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	st, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "inbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		"DROP TABLE mesh_members",
+		"DROP TABLE members",
+		`CREATE TABLE members (
+	node TEXT PRIMARY KEY,
+	public_key BLOB NOT NULL,
+	tier TEXT NOT NULL,
+	via TEXT NOT NULL,
+	host TEXT NOT NULL DEFAULT '',
+	by TEXT NOT NULL,
+	at INTEGER NOT NULL
+)`,
+		`INSERT INTO members (node, public_key, tier, via, by, at) VALUES ('0123456789abcdef', x'01', 'owner', 'relay', 'me', 1)`,
+		"ALTER TABLE records DROP COLUMN session",
+		"PRAGMA user_version = 14",
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	_ = db.Close()
+	st, err = Open(ctx, dir)
+	if err != nil {
+		t.Fatalf("open populated schema-14 store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	members, err := st.Members(ctx, "default")
+	if err != nil || len(members) != 1 || members[0].Node != "0123456789abcdef" {
+		t.Fatalf("migrated members = %+v %v", members, err)
 	}
 }
