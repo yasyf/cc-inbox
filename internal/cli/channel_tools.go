@@ -34,7 +34,12 @@ const (
 )
 
 func channelTools() []mcp.Tool {
-	return []mcp.Tool{postTool(), readTool(), inboxTool(), findTool(), closeTool(), whoTool(), digestTool()}
+	entries := sharedToolCatalog()
+	out := make([]mcp.Tool, len(entries))
+	for i, e := range entries {
+		out[i] = e.tool
+	}
+	return out
 }
 
 type words []string

@@ -90,6 +90,8 @@ type Product struct {
 	synced   chan struct{}
 }
 
+type ToolsStarter func(context.Context, *store.Store, string, func()) (func(context.Context) error, error)
+
 type Runtime struct {
 	home     string
 	ln       *net.TCPListener
@@ -97,11 +99,16 @@ type Runtime struct {
 	failed   error
 	reads    func(context.Context, *store.Store) (ReadAPI, error)
 	commands func(context.Context, net.Listener, *store.Store, string) error
+	tools    ToolsStarter
 }
 
 // ServeCommands has the daemon run clients' commands over $CCI_HOME/cci.sock.
 func (r *Runtime) ServeCommands(serve func(context.Context, net.Listener, *store.Store, string) error) {
 	r.commands = serve
+}
+
+func (r *Runtime) ServeTools(start ToolsStarter) {
+	r.tools = start
 }
 
 type ReadAPI interface {
@@ -183,6 +190,12 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 	}
 	p.http.RegisterOnShutdown(feed.Close)
 	st.WriteThrough(p.writes)
+	var serveTools func(context.Context) error
+	if r.tools != nil {
+		if serveTools, err = r.tools(c.Context, st, r.home, func() { c.Stop(nil) }); err != nil {
+			return nil, errors.Join(err, p.writes.close(c.Context), reads.Close(), st.Close())
+		}
+	}
 	var syncCtx context.Context
 	syncCtx, p.stopSync = context.WithCancel(context.Background())
 	var loops sync.WaitGroup
@@ -236,6 +249,13 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 		loops.Go(func() {
 			if err := r.serveCommands(syncCtx, st); err != nil && syncCtx.Err() == nil {
 				slog.Warn("cci daemon stopped running clients' commands; they run themselves", "err", err)
+			}
+		})
+	}
+	if serveTools != nil {
+		loops.Go(func() {
+			if err := serveTools(syncCtx); err != nil && syncCtx.Err() == nil {
+				r.fail(c, fmt.Errorf("tool server: %w", err))
 			}
 		})
 	}

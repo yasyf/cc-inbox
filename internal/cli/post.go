@@ -602,11 +602,11 @@ func commitPosts(cmd *cobra.Command, st *store.Store, plans []postPlan) error {
 		w.Records = append(w.Records, p.write.Records...)
 	}
 	posted, err := st.PostAll(cmd.Context(), w.Bind, w.Records, w.TTL, w.At)
-	if store.Unstored(err) {
+	if store.Unstored(err) && !errors.Is(cmd.Context().Err(), context.Canceled) {
 		if getenv(cmd.Context(), unsentEnv) != "" {
 			return &BusDown{Cause: err}
 		}
-		return keepWrite(w, err)
+		return keepWrite(cmd.Context(), w, err)
 	}
 	if err != nil {
 		return err

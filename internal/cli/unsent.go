@@ -73,6 +73,9 @@ func untilStored(run func(*cobra.Command, []string) error) func(*cobra.Command, 
 			if err == nil {
 				return drainUnsent(parent, cmd)
 			}
+			if parent.Err() != nil {
+				return err
+			}
 			if down := (*BusDown)(nil); errors.As(err, &down) || !store.Unstored(err) {
 				return err
 			}
@@ -83,6 +86,13 @@ func untilStored(run func(*cobra.Command, []string) error) func(*cobra.Command, 
 		}
 		return keepUnsent(cmd, args, cause)
 	}
+}
+
+func invokedHome(ctx context.Context) (string, error) {
+	if inv := invoked(ctx); inv != nil && inv.st != nil && inv.st.HomeDir() != "" {
+		return inv.st.HomeDir(), nil
+	}
+	return store.Home()
 }
 
 func keepUnsent(cmd *cobra.Command, args []string, cause error) error {
@@ -99,7 +109,7 @@ func keepUnsent(cmd *cobra.Command, args []string, cause error) error {
 	}) {
 		return &BusDown{Cause: fmt.Errorf("%w; a post read from stdin cannot be kept, so repost it once the bus answers", cause)}
 	}
-	home, err := store.Home()
+	home, err := invokedHome(cmd.Context())
 	if err != nil {
 		return errors.Join(&BusDown{Cause: cause}, err)
 	}
@@ -124,8 +134,8 @@ func keepUnsent(cmd *cobra.Command, args []string, cause error) error {
 	return &BusDown{Cause: cause, Path: path}
 }
 
-func keepWrite(w store.Write, cause error) error {
-	home, err := store.Home()
+func keepWrite(ctx context.Context, w store.Write, cause error) error {
+	home, err := invokedHome(ctx)
 	if err != nil {
 		return errors.Join(&BusDown{Cause: cause}, err)
 	}
@@ -188,7 +198,7 @@ func drainUnsent(ctx context.Context, cmd *cobra.Command) error {
 	if getenv(ctx, unsentEnv) != "" {
 		return nil
 	}
-	home, err := store.Home()
+	home, err := invokedHome(ctx)
 	if err != nil {
 		return err
 	}
@@ -263,11 +273,11 @@ func drainWrites(ctx context.Context, cmd *cobra.Command, home string) (int, err
 	slices.Sort(kept)
 	ctx, cancel := context.WithTimeout(ctx, drainBound)
 	defer cancel()
-	st, err := connectStore(ctx)
+	st, release, err := hookStore(ctx)
 	if err != nil {
 		return 0, nil
 	}
-	defer func() { _ = st.Close() }()
+	defer release()
 	stored := 0
 	for _, path := range kept {
 		raw, err := os.ReadFile(path) //nolint:gosec // G304: a post this cci home kept when the daemon did not confirm it.
