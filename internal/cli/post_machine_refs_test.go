@@ -44,7 +44,7 @@ func TestPostMachineReferencesKeepInternalTargetsOnNonownerNodes(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := st.PutMember(t.Context(), store.Member{Node: owner.Self(), PublicKey: owner.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "fixture", At: time.Now()}); err != nil {
+	if err := st.PutMember(t.Context(), store.Member{Mesh: "default", Node: owner.Self(), PublicKey: owner.Node().PublicKey(), Tier: node.TierOwner, Via: "relay", By: "fixture", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []*store.Store{st, owner} {

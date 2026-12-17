@@ -162,7 +162,7 @@ func (s *Store) Peers(ctx context.Context, q PeerQuery) ([]Peer, error) {
 		add("session >= ? AND session < ? || char(1114111)", q.Session, q.Session)
 	}
 	if q.Agent != "" {
-		add("(agent = ? OR agent_name = ?)", q.Agent, q.Agent)
+		add("agent != '' AND (agent = ? OR agent_name = ?)", q.Agent, q.Agent)
 	}
 	if q.Root {
 		add("agent = ''")

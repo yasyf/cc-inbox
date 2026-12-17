@@ -102,6 +102,9 @@ func newRelayJoinCmd() *cobra.Command {
 		cfg        relay.Config
 		instance   bool
 		delegation string
+		proof      string
+		wait       time.Duration
+		poll       time.Duration
 		drives     []string
 		kinds      []string
 		ttl        time.Duration
@@ -117,6 +120,29 @@ func newRelayJoinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if proof != "" {
+				if instance || delegation != "" {
+					return errors.New("pass at most one of --proof, --instance or --delegation")
+				}
+				raw, err := readProof(cmd, proof)
+				if err != nil {
+					return err
+				}
+				ctx := cmd.Context()
+				if wait > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, wait)
+					defer cancel()
+				}
+				_, err = pairing.ProofJoin(ctx, st.HomeDir(), st, id, pairing.ProofJoinOptions{
+					URL:    cfg.URL,
+					Mesh:   cfg.Mesh,
+					Routes: cfg.Routes,
+					Proof:  raw,
+					Poll:   poll,
+				}, cmd.OutOrStdout())
+				return err
+			}
 			have, ok, err := relay.LoadConfig(st.HomeDir(), cfg.Mesh)
 			if err != nil {
 				return err
@@ -127,10 +153,10 @@ func newRelayJoinCmd() *cobra.Command {
 					cfg.Tier = have.Tier
 				}
 			}
-			if err := pinMembers(cmd, st, "owner", node.TierOwner, owners); err != nil {
+			if err := pinMembers(cmd, st, cfg.Mesh, "owner", node.TierOwner, owners); err != nil {
 				return err
 			}
-			if err := pinMembers(cmd, st, "service", node.TierService, services); err != nil {
+			if err := pinMembers(cmd, st, cfg.Mesh, "service", node.TierService, services); err != nil {
 				return err
 			}
 			n, err := relay.Open(st.HomeDir(), st, id, cfg)
@@ -176,6 +202,10 @@ func newRelayJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.Tap, "tap", "", "pull from the per-drive tap NAME instead of this node's queue (service members)")
 	cmd.Flags().BoolVar(&instance, "instance", false, "join as an instance delegated by the service key in $CCI_SERVICE_KEY, which the join keeps in the mesh's service.pem so later calls and the daemon need no key in their environment (CI jobs sharing one service identity)")
 	cmd.Flags().StringVar(&delegation, "delegation", "", "join as the instance an owner delegated with `cci relay delegate`: a file holding the delegation it printed, or - for stdin; the node holds no key but its own, and its owner renews it on the relay")
+	cmd.Flags().StringVar(&proof, "proof", "", "self-join with caller proof (a JSON file, or - for stdin); the relay vouches the caller and returns the owner roster")
+	cmd.Flags().DurationVar(&wait, "wait", 2*time.Minute, "how long --proof waits for an online owner to wrap the group key")
+	cmd.Flags().DurationVar(&poll, "poll", time.Second, "poll interval for --proof key wait")
+	_ = cmd.Flags().MarkHidden("poll")
 	cmd.Flags().StringSliceVar(&drives, "drive", nil, "drives the instance may write (exact or trailing *); required with --instance")
 	cmd.Flags().StringSliceVar(&kinds, "kind", nil, "kinds the instance may write (default: the service's scope)")
 	cmd.Flags().DurationVar(&ttl, "ttl", 6*time.Hour, "how long the first instance delegation lasts; a running daemon renews it near its expiry with the kept key")
@@ -375,14 +405,14 @@ func newRelayEnrollCmd() *cobra.Command {
 	return cmd
 }
 
-func pinMembers(cmd *cobra.Command, st *store.Store, flag string, tier node.Tier, keys []string) error {
+func pinMembers(cmd *cobra.Command, st *store.Store, mesh, flag string, tier node.Tier, keys []string) error {
 	for _, k := range keys {
 		pub, err := base64.StdEncoding.DecodeString(k)
 		if err != nil {
 			return fmt.Errorf("--%s %q is not base64: %w", flag, k, err)
 		}
 		if err := st.PutMember(cmd.Context(), store.Member{
-			Node: node.IDOf(pub), PublicKey: pub, Tier: tier, Via: "relay", By: "relay join --" + flag, At: time.Now(),
+			Mesh: mesh, Node: node.IDOf(pub), PublicKey: pub, Tier: tier, Via: "relay", By: "relay join --" + flag, At: time.Now(),
 		}); err != nil {
 			return err
 		}

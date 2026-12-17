@@ -24,7 +24,7 @@ const BinderAttr = "binder"
 // RemoteBinder reads the newest record that a thread on another node posted on
 // drive as the lane it holds, at or after since.
 func (s *Store) RemoteBinder(ctx context.Context, drive, lane string, since time.Time) (Record, bool, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+` FROM records WHERE drive = ? AND lane = ? AND kind != 'digest' AND at * 1000000 + seq >= ?
+	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+` FROM records WHERE drive = ? AND lane = ? AND kind != 'digest' AND kind != 'presence' AND at * 1000000 + seq >= ?
 AND origin NOT IN ('', ?) AND json_extract(fields, '$.attrs.`+BinderAttr+`') IS NOT NULL ORDER BY at * 1000000 + seq DESC LIMIT 1`, drive, lane, since.UnixMilli()*1000000, s.Self())
 	if err != nil {
 		return Record{}, false, fmt.Errorf("read the binder of %s on %s: %w", lane, drive, err)
@@ -41,7 +41,7 @@ AND origin NOT IN ('', ?) AND json_extract(fields, '$.attrs.`+BinderAttr+`') IS 
 // past claims and past the handoff --ccn a rotation or a compaction writes, after
 // which the lane keeps working.
 func (s *Store) NewestOfLane(ctx context.Context, drive, lane string) (Record, bool, error) {
-	return s.newest(ctx, "drive = ? AND lane = ? AND kind NOT IN (?, ?, ?) AND NOT (kind = ? AND json_extract(refs, '$.ccn') IS NOT NULL)", drive, lane, string(kinds.Claim), string(kinds.Peer), string(kinds.Digest), string(kinds.Handoff))
+	return s.newest(ctx, "drive = ? AND lane = ? AND kind NOT IN (?, ?, ?, ?) AND NOT (kind = ? AND json_extract(refs, '$.ccn') IS NOT NULL)", drive, lane, string(kinds.Claim), string(kinds.Peer), string(kinds.Digest), string(kinds.Presence), string(kinds.Handoff))
 }
 
 // OpenPR reports whether lane opened a PR on drive that it has not posted

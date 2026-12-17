@@ -21,6 +21,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/inbox"
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/peers"
+	"github.com/yasyf/cc-inbox/internal/relay"
 	"github.com/yasyf/cc-inbox/internal/render"
 	"github.com/yasyf/cc-inbox/internal/store"
 )
@@ -637,4 +638,14 @@ func Prompt(ctx context.Context, st *store.Store, p Payload, at time.Time) error
 		Source: store.HookSource("root"),
 	}, 0, at)
 	return err
+}
+
+func SessionEnd(ctx context.Context, st *store.Store, p Payload) error {
+	if p.SessionID == "" {
+		return nil
+	}
+	if err := st.Retire(ctx, p.Key()); err != nil {
+		return err
+	}
+	return relay.PublishPresence(ctx, st)
 }

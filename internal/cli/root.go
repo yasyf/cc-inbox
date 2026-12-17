@@ -176,7 +176,7 @@ func configureStoreOwner(st *store.Store, home string) error {
 	if err != nil {
 		return err
 	}
-	st.SetOwner(!slices.ContainsFunc(configs, func(c relay.Config) bool { return c.Tier != string(node.TierOwner) }))
+	st.SetOwner(len(configs) == 0 || slices.ContainsFunc(configs, func(c relay.Config) bool { return c.Tier == string(node.TierOwner) }))
 	return nil
 }
 
@@ -352,6 +352,21 @@ func uniquePeerDrive(rows []store.Peer) string {
 
 func peerDrive(ctx context.Context, st *store.Store, target string) (string, error) {
 	origin, rest := store.SplitPeer(target)
+	if origin == "" {
+		if x, y, ok := strings.Cut(rest, "/"); ok && x != "" && y != "" {
+			nodes, err := st.MemberNodesByName(ctx, x)
+			if err != nil {
+				return "", err
+			}
+			if len(nodes) > 0 {
+				_, v, err := lookupUserPeer(ctx, st, "peer:"+target, x, y, nodes)
+				if err != nil {
+					return "", nil
+				}
+				return v.Drive, nil
+			}
+		}
+	}
 	if origin == "" || origin == st.Self() {
 		origin = peers.LocalOrigin
 	}

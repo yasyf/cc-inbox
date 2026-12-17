@@ -98,7 +98,7 @@ SELECT 'session-' || n, '', '', 'drive', 0, 'registered-session' FROM history`, 
 			if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions").Scan(&sessionRows); err != nil {
 				t.Fatal(err)
 			}
-			if schema != 14 || rows != history || sessionRows != history || st.SchemaFingerprint() != fingerprint {
+			if schema != len(migrations) || rows != history || sessionRows != history || st.SchemaFingerprint() != fingerprint {
 				t.Fatalf("maintenance changed logical state: schema=%d records=%d sessions=%d fingerprint=%s", schema, rows, sessionRows, st.SchemaFingerprint())
 			}
 			for _, tc := range []struct {
@@ -149,7 +149,7 @@ func TestMaintainIndexesRejectsNewerLogicalSchema(t *testing.T) {
 	dropLaneIndexes(t, st)
 	dropMemberships(ctx, t, st)
 	dropRootAudience(ctx, t, st)
-	if _, err := st.db.ExecContext(ctx, "PRAGMA user_version = 15"); err != nil {
+	if _, err := st.db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(migrations)+1)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := MaintainIndexes(ctx, st.home); err == nil {
@@ -218,7 +218,7 @@ func TestMaintainIndexesRollsBackCancelledBuild(t *testing.T) {
 				t.Fatal(err)
 			}
 			st.home = filepath.Dir(dbPath)
-			for _, query := range []string{"PRAGMA journal_mode = WAL", "PRAGMA user_version = 14"} {
+			for _, query := range []string{"PRAGMA journal_mode = WAL", fmt.Sprintf("PRAGMA user_version = %d", len(migrations))} {
 				if _, err := st.db.ExecContext(context.Background(), query); err != nil {
 					t.Fatal(err)
 				}

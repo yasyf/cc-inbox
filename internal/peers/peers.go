@@ -18,6 +18,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/node"
+	"github.com/yasyf/cc-inbox/internal/relay"
 	"github.com/yasyf/cc-inbox/internal/render"
 	"github.com/yasyf/cc-inbox/internal/store"
 )
@@ -62,8 +63,14 @@ type Options struct {
 // a root subscribed with --kind peer hears it join.
 func Announce(ctx context.Context, st *store.Store, o Options) (store.Peer, error) {
 	p, err := announce(ctx, st, o)
-	if err != nil || !o.Speak || p.Drive == "" {
+	if err != nil {
 		return p, err
+	}
+	if err := relay.PublishPresence(ctx, st); err != nil {
+		return store.Peer{}, err
+	}
+	if !o.Speak || p.Drive == "" {
+		return p, nil
 	}
 	v, err := One(ctx, st, KeyFilter(p.Key()))
 	if err != nil {
@@ -102,10 +109,20 @@ func announce(ctx context.Context, st *store.Store, o Options) (store.Peer, erro
 			}
 		}
 	}
+	agentName := o.AgentName
+	if o.Agent == "" && agentName == "" {
+		if dir, err := harness.Dir(ctx); err == nil {
+			if windows, err := harness.CurrentSessions(dir); err == nil {
+				if w, ok := windows[o.Session]; ok && w.Name != "" {
+					agentName = w.Name
+				}
+			}
+		}
+	}
 	return st.Announce(ctx, store.Peer{
 		Session:     o.Session,
 		Agent:       o.Agent,
-		AgentName:   o.AgentName,
+		AgentName:   agentName,
 		Role:        role,
 		Description: o.Description,
 		Tags:        o.Tags,
@@ -147,6 +164,7 @@ func inferRole(ctx context.Context, st *store.Store, k store.PeerKey) (string, e
 // and with the claims a ref selector matched.
 type View struct {
 	store.Peer
+	User      string        `json:"user,omitempty"`
 	Name      string        `json:"name,omitempty"`
 	Address   string        `json:"address,omitempty"`
 	Status    string        `json:"status,omitempty"`
@@ -261,17 +279,23 @@ func resolve(ctx context.Context, st *store.Store, f Filter, lanes []string) ([]
 	if lanes == nil {
 		capacity += len(windows)
 	}
+	names, err := st.MemberNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]View, 0, capacity)
 	for _, p := range rows {
 		v := View{Peer: p, Live: live(p, now, procs), Claims: claimed[p.Key()]}
 		if p.Origin != "" {
 			v.Address = store.PeerAddressOn(p.Origin, p.Key().String())
+			v.User = names[p.Origin]
 		}
 		if p.Agent != "" || p.Origin != "" {
 			v.Name = p.AgentName
 			views = append(views, v)
 			continue
 		}
+		v.Name = p.AgentName
 		if w, ok := windows[p.Session]; ok {
 			v.Name, v.Address, v.Status, v.Live = w.Name, w.Address(), w.Status, w.Alive(procs) && !p.Superseded
 			v.StatusAt = time.UnixMilli(w.StatusUpdatedAt).UTC()
@@ -332,7 +356,9 @@ func live(p store.Peer, now time.Time, procs harness.Procs) bool {
 	switch {
 	case p.Superseded:
 		return false
-	case p.Origin == "" && p.PID != 0:
+	case p.Origin != "":
+		return true
+	case p.PID != 0:
 		return procs.Alive(p.PID, p.PIDStarted)
 	}
 	return now.Sub(p.SeenAt) < StaleAfter
@@ -351,7 +377,7 @@ func (f Filter) matches(v View) bool {
 	}
 	q := strings.ToLower(f.Query)
 	return (f.Session == "" || strings.HasPrefix(v.Session, f.Session)) &&
-		(f.Agent == "" || v.Agent == f.Agent || v.AgentName == f.Agent) &&
+		(f.Agent == "" || v.Agent != "" && (v.Agent == f.Agent || v.AgentName == f.Agent)) &&
 		(!f.Root || v.Agent == "") &&
 		(f.Origin == "" || f.Origin == LocalOrigin && v.Origin == "" || f.Origin != LocalOrigin && v.Origin != "" && strings.HasPrefix(v.Origin, f.Origin)) &&
 		(f.Name == "" || v.Name == f.Name) &&
@@ -363,7 +389,7 @@ func (f Filter) matches(v View) bool {
 		(f.Repo == "" || v.Repo == f.Repo || v.Remote == f.Repo) &&
 		(worktree == "" || v.Worktree == worktree || v.Cwd == worktree) &&
 		(f.Branch == "" || v.Branch == f.Branch) &&
-		(q == "" || strings.Contains(strings.ToLower(strings.Join(append([]string{v.Name, v.Description, v.Branch, v.Lane, v.Drive, v.Cwd}, v.Tags...), " ")), q))
+		(q == "" || strings.Contains(strings.ToLower(strings.Join(append([]string{v.Name, v.User, v.Description, v.Branch, v.Lane, v.Drive, v.Cwd}, v.Tags...), " ")), q))
 }
 
 // LastSeen is the newer of the peer's last sighting and its last status.
@@ -383,6 +409,9 @@ func (v View) Line(now time.Time) string {
 		name = "-"
 	}
 	fmt.Fprintf(&b, "%s %s", name, v.Role)
+	if v.User != "" {
+		fmt.Fprintf(&b, " user=%s", v.User)
+	}
 	if v.Drive != "" {
 		fmt.Fprintf(&b, " drive=%s", v.Drive)
 	}
@@ -420,7 +449,11 @@ func (v View) Line(now time.Time) string {
 	for _, t := range v.Tags {
 		fmt.Fprintf(&b, " #%s", t)
 	}
-	fmt.Fprintf(&b, " session=%s", v.Thread())
+	if v.User != "" {
+		fmt.Fprintf(&b, " session=%s/%s", v.User, v.Thread())
+	} else {
+		fmt.Fprintf(&b, " session=%s", v.Thread())
+	}
 	if v.Address != "" {
 		fmt.Fprintf(&b, " -> %s", v.Address)
 	}
@@ -443,7 +476,7 @@ func (v View) ClaimLines(now time.Time) []string {
 // then the agent's name or id for a subagent or teammate.
 func (v View) Thread() string {
 	switch {
-	case v.AgentName != "":
+	case v.Agent != "" && v.AgentName != "":
 		return Short(v.Session) + "/" + v.AgentName
 	case v.Agent != "":
 		return Short(v.Session) + "/" + v.Agent

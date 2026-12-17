@@ -68,6 +68,7 @@ const (
 	Spawn      Kind = "spawn"
 	Disconnect Kind = "disconnect"
 	Bounced    Kind = "bounced"
+	Presence   Kind = "presence"
 )
 
 const EphemeralTTL = 24 * time.Hour
@@ -108,6 +109,7 @@ var specs = map[Kind]Spec{
 	Blocker:    {},
 	Withdraw:   {NeedsRef: true},
 	Digest:     {Internal: true},
+	Presence:   {TTL: EphemeralTTL, Internal: true},
 	Claim:      {TTL: EphemeralTTL, Broadcast: true},
 	Note:       {TTL: EphemeralTTL},
 	State:      {TTL: EphemeralTTL, Latest: true, Broadcast: true},

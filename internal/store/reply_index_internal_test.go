@@ -19,7 +19,7 @@ func TestGrepReplyIndexBuildsOnOpenWhenMissing(t *testing.T) {
 	if _, err := other.ReplyPages(ctx, [][]int64{{1}}); err != nil {
 		t.Fatalf("a store opened without records_re cannot read replies: %v", err)
 	}
-	if st.SchemaFingerprint() != fingerprint || len(migrations) != 14 || WireFormat != 4 {
+	if st.SchemaFingerprint() != fingerprint || len(migrations) != 15 || WireFormat != 4 {
 		t.Fatal("reply index changed schema/wire/fingerprint")
 	}
 }

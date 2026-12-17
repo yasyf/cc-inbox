@@ -10,6 +10,8 @@ import (
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/yasyf/cc-inbox/internal/kinds"
 )
 
 // WritePage is how many records a paged write stores, folds or settles in
@@ -26,6 +28,7 @@ type Write struct {
 	Retire   []PeerKey     `json:"retire,omitempty"`
 	Bind     *LaneBinding  `json:"bind,omitempty"`
 	Records  []Record      `json:"records,omitempty"`
+	Presence []Record      `json:"presence,omitempty"`
 	TTL      time.Duration `json:"ttl,omitempty"`
 	At       time.Time     `json:"at,omitzero"`
 	Apply    []Row         `json:"apply,omitempty"`
@@ -82,7 +85,7 @@ type Written struct {
 // Rows is how many records w stores, folds or settles at most, the weight a
 // writer's batch counts toward WritePage.
 func (w Write) Rows() int {
-	n := len(w.Records) + len(w.Apply) + len(w.Backfill) + len(w.Ingest)
+	n := len(w.Records) + len(w.Presence) + len(w.Apply) + len(w.Backfill) + len(w.Ingest)
 	if w.Settle != nil {
 		n += WritePage
 	}
@@ -226,6 +229,11 @@ func (w Write) check() error {
 			return err
 		}
 	}
+	for _, r := range w.Presence {
+		if r.Kind != kinds.Presence || r.Drive == "" || r.Lane == "" || len(r.Body) == 0 {
+			return errors.New("presence write requires kind presence, drive, lane and body")
+		}
+	}
 	return nil
 }
 
@@ -253,6 +261,20 @@ func (s *Store) write(ctx context.Context, tx *sql.Tx, w Write) (Written, error)
 			return Written{}, err
 		}
 		done.Posted = append(done.Posted, Posted{Record: posted, Duplicate: duplicate})
+	}
+	for _, r := range w.Presence {
+		if r.At.IsZero() {
+			r.At = s.Now().UTC()
+		}
+		if r.ExpiresAt == nil {
+			r.ExpiresAt = expiry(r, 0)
+		}
+		seq, err := s.insert(ctx, tx, r, Hash(r), nil)
+		if err != nil {
+			return Written{}, err
+		}
+		r.Seq = seq
+		done.Posted = append(done.Posted, Posted{Record: r})
 	}
 	if len(w.Apply) > 0 || w.Receipt != nil {
 		applied, err := s.applyRows(ctx, tx, w.Apply, w.Receipt)

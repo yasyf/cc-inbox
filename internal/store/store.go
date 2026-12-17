@@ -214,6 +214,28 @@ INSERT INTO meta (key, value) SELECT 'compacted_through', MAX(seq) FROM records 
 ALTER TABLE records ADD COLUMN also_resolves_origin TEXT`,
 	`CREATE INDEX sessions_lane ON sessions(origin, drive, lane)`,
 	`ALTER TABLE sessions ADD COLUMN parent TEXT NOT NULL DEFAULT ''`,
+	`CREATE TABLE members_v15 (
+	node TEXT PRIMARY KEY,
+	public_key BLOB NOT NULL,
+	name TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO members_v15 (node, public_key, name)
+SELECT node, public_key, '' FROM members;
+CREATE TABLE mesh_members (
+	mesh TEXT NOT NULL,
+	node TEXT NOT NULL,
+	tier TEXT NOT NULL,
+	via TEXT NOT NULL,
+	by TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (mesh, node)
+);
+CREATE INDEX mesh_members_node ON mesh_members(node);
+INSERT INTO mesh_members (mesh, node, tier, via, by, at)
+SELECT 'default', node, tier, via, by, at FROM members;
+DROP TABLE members;
+ALTER TABLE members_v15 RENAME TO members;
+ALTER TABLE records ADD COLUMN session TEXT NOT NULL DEFAULT ''`,
 }
 
 var (
@@ -270,6 +292,7 @@ type Record struct {
 	Fields       Fields          `json:"fields"`
 	ExpiresAt    *time.Time      `json:"expires_at,omitempty"`
 	Source       string          `json:"source"`
+	Session      string          `json:"session,omitempty"`
 	Body         json.RawMessage `json:"body,omitempty"`
 	Status       string          `json:"status,omitempty"`
 	Stem         string          `json:"stem,omitempty"`
@@ -637,6 +660,11 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 	for i, step := range migrations[schema:] {
 		if _, err := tx.ExecContext(ctx, strings.ReplaceAll(step, "{self}", "'"+s.Self()+"'")); err != nil {
 			return false, fmt.Errorf("migrate store to schema %d: %w", schema+i+1, err)
+		}
+	}
+	if schema > 0 && schema < 15 {
+		if err := s.migrateMembersMeshes(ctx, tx); err != nil {
+			return false, err
 		}
 	}
 	if empty {
@@ -1104,8 +1132,8 @@ func expiry(r Record, ttl time.Duration) *time.Time {
 	return &t
 }
 
-const insertSQL = `INSERT INTO records (origin, origin_seq, id, drive, lane, kind, at, text, topic, recipients, re, resolves, refs, fields, expires_at, source, hash, line_hash, body, also_resolves, also_resolves_origin, re_origin, re_origin_seq, resolves_origin, resolves_origin_seq)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+const insertSQL = `INSERT INTO records (origin, origin_seq, id, drive, lane, kind, at, text, topic, recipients, re, resolves, refs, fields, expires_at, source, hash, line_hash, body, also_resolves, also_resolves_origin, re_origin, re_origin_seq, resolves_origin, resolves_origin_seq, session)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 const reparseSQL = `UPDATE records SET lane = ?, kind = ?, text = ?, topic = ?, recipients = ?, refs = ?, hash = ?, expires_at = at + ?
 WHERE line_hash = ?`
@@ -1214,11 +1242,11 @@ func (s *Store) args(r Record, hash string, lineHash *string) []any {
 	}
 	return []any{
 		s.origin(r.Origin), r.OriginSeq, id, r.Drive, r.Lane, string(r.Kind), r.At.UnixMilli(), redact(r.Text), redact(r.Topic), string(recipients), r.Re, r.Resolves, redact(string(refs)), redact(string(fields)), expires, r.Source, hash, line, body, also, alsoOrigins,
-		pointerOrigin(r.reOrigin), pointerSeq(r.reOrigin), pointerOrigin(r.resolvesOrigin), pointerSeq(r.resolvesOrigin),
+		pointerOrigin(r.reOrigin), pointerSeq(r.reOrigin), pointerOrigin(r.resolvesOrigin), pointerSeq(r.resolvesOrigin), r.Session,
 	}
 }
 
-const recordColumns = "seq, origin, origin_seq, COALESCE(id, ''), drive, lane, kind, at, text, topic, recipients, re, resolves, refs, fields, expires_at, source"
+const recordColumns = "seq, origin, origin_seq, COALESCE(id, ''), drive, lane, kind, at, text, topic, recipients, re, resolves, refs, fields, expires_at, source, session"
 
 const columns = recordColumns + ", COALESCE(body, ''), COALESCE(also_resolves, '')"
 
@@ -1239,7 +1267,7 @@ type rawRecord struct {
 func (s *Store) scan(row scanner) (Record, error) {
 	var raw rawRecord
 	r := &raw.record
-	if err := row.Scan(&r.Seq, &r.Origin, &r.OriginSeq, &r.ID, &r.Drive, &r.Lane, &raw.kind, &raw.at, &r.Text, &r.Topic, &raw.recipients, &r.Re, &r.Resolves, &raw.refs, &raw.fields, &raw.expires, &r.Source, &raw.body, &raw.also); err != nil {
+	if err := row.Scan(&r.Seq, &r.Origin, &r.OriginSeq, &r.ID, &r.Drive, &r.Lane, &raw.kind, &raw.at, &r.Text, &r.Topic, &raw.recipients, &r.Re, &r.Resolves, &raw.refs, &raw.fields, &raw.expires, &r.Source, &r.Session, &raw.body, &raw.also); err != nil {
 		return Record{}, fmt.Errorf("scan record: %w", err)
 	}
 	return s.decoded(raw)

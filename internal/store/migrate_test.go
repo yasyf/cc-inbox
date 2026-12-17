@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yasyf/cc-inbox/internal/kinds"
+	"github.com/yasyf/cc-inbox/internal/node"
 	"github.com/yasyf/cc-inbox/internal/version"
 )
 
@@ -144,5 +147,64 @@ func TestMigratesSchemaNineRecordsToThisOrigin(t *testing.T) {
 	rows, err = st.Export(ctx, st.Self(), 2, 0)
 	if err != nil || len(rows) != 1 || rows[0].OriginSeq != next.Seq || *rows[0].Re != want {
 		t.Fatalf("post-migration export = %+v, %v", rows, err)
+	}
+}
+
+func TestMigratesMembersToMeshMembers(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	peer, err := node.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	meshDir := filepath.Join(dir, "relay", "team")
+	if err := os.MkdirAll(meshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(meshDir, "config.json"), []byte(`{"mesh":"team"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "inbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range migrations[:14] {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO members (node, public_key, tier, via, host, by, at) VALUES (?, ?, 'owner', 'mesh', 'h', 'founder', 42000)`,
+		peer.ID(), peer.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "PRAGMA user_version = 14"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	st, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatalf("open schema-14 store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	m, err := st.Member(ctx, "team", peer.ID())
+	if err != nil {
+		t.Fatalf("migrated member on team: %v", err)
+	}
+	if m.Mesh != "team" || m.Tier != node.TierOwner || m.Via != "mesh" || m.By != "founder" || m.At.UnixMilli() != 42000 {
+		t.Fatalf("migrated member = %+v", m)
+	}
+	if _, err := st.Member(ctx, "default", peer.ID()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("default placeholder still present: err = %v", err)
+	}
+	rec, _, err := st.Post(ctx, Record{Drive: "d", Lane: "root", Kind: kinds.Note, Text: "hi", Session: "sess-1", Source: "post"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Get(ctx, rec.Seq)
+	if err != nil || got.Session != "sess-1" {
+		t.Fatalf("stored session = %q, err = %v", got.Session, err)
 	}
 }

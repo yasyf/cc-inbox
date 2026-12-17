@@ -985,6 +985,17 @@ func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string
 
 func lookupPeer(ctx context.Context, st *store.Store, t, target string) (string, peers.View, error) {
 	origin, rest := store.SplitPeer(target)
+	if origin == "" {
+		if x, y, ok := strings.Cut(rest, "/"); ok && x != "" && y != "" {
+			nodes, err := st.MemberNodesByName(ctx, x)
+			if err != nil {
+				return "", peers.View{}, fmt.Errorf("--to %s: %w", t, err)
+			}
+			if len(nodes) > 0 {
+				return lookupUserPeer(ctx, st, t, x, y, nodes)
+			}
+		}
+	}
 	if origin == "" || origin == st.Self() {
 		origin = peers.LocalOrigin
 	}
@@ -1018,6 +1029,73 @@ func lookupPeer(ctx context.Context, st *store.Store, t, target string) (string,
 		return store.PeerAddressOn(v.Origin, v.Key().String()), v, nil
 	}
 	return store.PeerAddress(v.Key().String()), v, nil
+}
+
+func lookupUserPeer(ctx context.Context, st *store.Store, t, user, target string, nodes []string) (string, peers.View, error) {
+	session, agent, hasAgent := strings.Cut(target, "/")
+	find := func(all bool) ([]peers.View, error) {
+		var matches []peers.View
+		seen := map[string]bool{}
+		for _, n := range nodes {
+			roots, err := peers.Resolve(ctx, st, peers.Filter{Origin: n, Root: true, All: all})
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range roots {
+				if !strings.HasPrefix(r.Session, session) && r.Name != session {
+					continue
+				}
+				if !hasAgent {
+					key := r.Origin + "/" + r.Key().String()
+					if !seen[key] {
+						seen[key] = true
+						matches = append(matches, r)
+					}
+					continue
+				}
+				agents, err := peers.Resolve(ctx, st, peers.Filter{Origin: n, Session: r.Session, Agent: agent, All: all})
+				if err != nil {
+					return nil, err
+				}
+				for _, a := range agents {
+					key := a.Origin + "/" + a.Key().String()
+					if !seen[key] {
+						seen[key] = true
+						matches = append(matches, a)
+					}
+				}
+			}
+		}
+		return matches, nil
+	}
+	matches, err := find(false)
+	if err != nil {
+		return "", peers.View{}, fmt.Errorf("--to %s: %w", t, err)
+	}
+	if len(matches) == 0 {
+		matches, err = find(true)
+		if err != nil {
+			return "", peers.View{}, fmt.Errorf("--to %s: %w", t, err)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		v := matches[0]
+		return store.PeerAddressOn(v.Origin, v.Key().String()), v, nil
+	case 0:
+		return "", peers.View{}, fmt.Errorf("--to %s: user %s has no session matching %q; cci who --all lists them", t, user, target)
+	default:
+		candidates := make([]string, len(matches))
+		for i, v := range matches {
+			label := fmt.Sprintf("peer:%s/%s", user, v.Thread())
+			if v.Name != "" {
+				label += fmt.Sprintf(" (%s)", v.Name)
+			}
+			label += fmt.Sprintf(" [%s]", store.PeerAddressOn(v.Origin, v.Key().String()))
+			candidates[i] = label
+		}
+		return "", peers.View{}, fmt.Errorf("--to %s: %q matches %d sessions of %s: %s", t, target, len(matches), user, strings.Join(candidates, ", "))
+	}
 }
 
 func isFullUUID(s string) bool {

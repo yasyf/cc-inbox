@@ -485,7 +485,7 @@ func (n *Node) Join(ctx context.Context) error {
 }
 
 func (n *Node) Members(ctx context.Context) (map[string]e2e.Member, error) {
-	ms, err := n.Store.Members(ctx)
+	ms, err := n.Store.Members(ctx, n.Config.Mesh)
 	if err != nil {
 		return nil, err
 	}
@@ -742,6 +742,97 @@ func (n *Node) relayRefuses(kind kinds.Kind) bool {
 	return n.Config.Tier == e2e.TierOwner && strings.Contains(string(kind), ".")
 }
 
+func (n *Node) shouldPush(ctx context.Context, configs []Config, r store.Row) (bool, error) {
+	if r.Kind == kinds.Presence {
+		return r.Topic == n.Config.Mesh, nil
+	}
+	if n.relayRefuses(r.Kind) {
+		return false, nil
+	}
+	byRecipient, purePeer, err := n.recipientMeshes(ctx, configs, r.To)
+	if err != nil {
+		return false, err
+	}
+	if len(byRecipient) > 0 {
+		if byRecipient[n.Config.Mesh] {
+			return true, nil
+		}
+		if purePeer {
+			return false, nil
+		}
+	}
+	return Route(configs, r.Drive) == n.Config.Mesh, nil
+}
+
+func (n *Node) recipientMeshes(ctx context.Context, configs []Config, to []string) (map[string]bool, bool, error) {
+	if len(to) == 0 {
+		return nil, false, nil
+	}
+	writable := make(map[string]Config, len(configs)+1)
+	for _, c := range configs {
+		if c.Tier != e2e.TierPaired {
+			writable[c.Mesh] = c
+		}
+	}
+	if n.Config.Tier != e2e.TierPaired {
+		writable[n.Config.Mesh] = n.Config
+	}
+	var out map[string]bool
+	purePeer := true
+	for _, t := range to {
+		target, ok := strings.CutPrefix(t, "peer:")
+		if !ok {
+			purePeer = false
+			continue
+		}
+		origin, _ := store.SplitPeer(target)
+		if origin == "" || origin == n.Identity.ID() {
+			purePeer = false
+			continue
+		}
+		mesh, err := n.bestRecipientMesh(ctx, writable, origin)
+		if err != nil {
+			return nil, false, err
+		}
+		if mesh == "" {
+			purePeer = false
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[mesh] = true
+	}
+	return out, purePeer, nil
+}
+
+func (n *Node) bestRecipientMesh(ctx context.Context, writable map[string]Config, origin string) (string, error) {
+	memberships, err := n.Store.MemberMeshes(ctx, origin)
+	if err != nil {
+		return "", err
+	}
+	bestMesh := ""
+	bestRank := 0
+	for _, m := range memberships {
+		cfg, ok := writable[m.Mesh]
+		if !ok {
+			continue
+		}
+		rank := 1
+		switch {
+		case cfg.Tier == e2e.TierOwner && string(m.Tier) == e2e.TierOwner:
+			rank = 3
+		case cfg.Tier == e2e.TierOwner && string(m.Tier) == e2e.TierPaired:
+			rank = 2
+		}
+		if rank > bestRank {
+			bestRank = rank
+			bestMesh = m.Mesh
+		}
+	}
+	return bestMesh, nil
+}
+
 func (n *Node) pushPage(ctx context.Context, configs []Config, rows []store.Row) (PushResult, int, error) {
 	res := PushResult{Rejected: []Rejection{}}
 	ring, err := LoadKeyring(n.Home, n.Config.Mesh)
@@ -770,7 +861,11 @@ page:
 		if len(req.Envelopes) == pushBatch {
 			break
 		}
-		if Route(configs, r.Drive) != n.Config.Mesh || n.relayRefuses(r.Kind) {
+		send, err := n.shouldPush(ctx, configs, r)
+		if err != nil {
+			return res, 0, err
+		}
+		if !send {
 			taken++
 			continue
 		}
@@ -1218,7 +1313,20 @@ func (n *Node) fillAwaited(ctx context.Context) error {
 	}
 	awaited := func() ([]store.Wait, error) {
 		waits, err := n.Store.Awaiting(ctx)
-		return slices.DeleteFunc(waits, func(w store.Wait) bool { return Route(configs, w.Drive) != n.Config.Mesh }), err
+		if err != nil {
+			return nil, err
+		}
+		members, err := n.Members(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return slices.DeleteFunc(waits, func(w store.Wait) bool {
+			if Route(configs, w.Drive) == n.Config.Mesh {
+				return false
+			}
+			_, ok := members[w.Origin]
+			return !ok
+		}), nil
 	}
 	waits, err := awaited()
 	if err != nil || len(waits) == 0 {

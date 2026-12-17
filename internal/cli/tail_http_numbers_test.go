@@ -15,7 +15,10 @@ import (
 
 func seedNativeTailMixedOrigins(t *testing.T, fixture nativeTailFixture) int64 {
 	t.Helper()
-	if _, err := fixture.db.ExecContext(t.Context(), `INSERT INTO members(node,public_key,tier,via,"by",at) VALUES('aaaaaaaaaaaaaaaa',X'','owner','relay','test',1)`); err != nil {
+	if _, err := fixture.db.ExecContext(t.Context(), `INSERT INTO members(node,public_key,name) VALUES('aaaaaaaaaaaaaaaa',X'','')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(t.Context(), `INSERT INTO mesh_members(mesh,node,tier,via,"by",at) VALUES('default','aaaaaaaaaaaaaaaa','owner','relay','test',1)`); err != nil {
 		t.Fatal(err)
 	}
 	var first int64

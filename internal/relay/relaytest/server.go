@@ -84,8 +84,10 @@ type Server struct {
 	issuers  map[string]string
 	rings    map[string]*fakeRing
 	ringDown bool
-	Pushes   [][]byte
-	Proofs   []json.RawMessage
+
+	Pushes      [][]byte
+	Proofs      []json.RawMessage
+	ProofPolicy func(mesh string, proof json.RawMessage) (tier, email string, err error)
 }
 
 func NewServer(t testing.TB) *Server {
@@ -140,9 +142,13 @@ func (s *Server) Pub() []byte {
 }
 
 func (s *Server) AddMember(id e2e.Identity, tier string) {
+	s.AddMemberNamed(id, tier, "")
+}
+
+func (s *Server) AddMemberNamed(id e2e.Identity, tier, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.members[id.ID()] = Member{ID: id.ID(), Pub: id.PublicKey(), Tier: tier, At: time.Now().UTC().Format(time.RFC3339Nano)}
+	s.members[id.ID()] = Member{ID: id.ID(), Pub: id.PublicKey(), Name: name, Tier: tier, At: time.Now().UTC().Format(time.RFC3339Nano)}
 }
 
 func (s *Server) AddService(id e2e.Identity, allow Allow) {

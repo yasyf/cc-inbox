@@ -21,7 +21,7 @@ type BoardSnapshot struct {
 }
 
 func (s *BoardSnapshot) owners(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.tx.QueryContext(ctx, "SELECT node FROM members WHERE tier = ?", string(node.TierOwner))
+	rows, err := s.tx.QueryContext(ctx, "SELECT DISTINCT node FROM mesh_members WHERE tier = ?", string(node.TierOwner))
 	if err != nil {
 		return nil, fmt.Errorf("read owner members: %w", err)
 	}

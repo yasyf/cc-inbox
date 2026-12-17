@@ -25,7 +25,7 @@ func TestUrgentRepeatIndexRequiresExplicitMaintenance(t *testing.T) {
 	if err != nil || !slices.Equal(report.Created, []string{"records_urgent_repeat"}) {
 		t.Fatalf("explicit repeat index maintenance = %+v, %v", report, err)
 	}
-	if other.SchemaFingerprint() != fingerprint || len(migrations) != 14 || WireFormat != 4 {
+	if other.SchemaFingerprint() != fingerprint || len(migrations) != 15 || WireFormat != 4 {
 		t.Fatal("repeat index changed schema/wire/fingerprint")
 	}
 }

@@ -92,7 +92,7 @@ func Enroll(ctx context.Context, home string, st *store.Store, self node.Node, c
 	var member store.Member
 	switch opts.Tier {
 	case node.TierOwner:
-		m, err := resolveMember(ctx, st, opts.Target)
+		m, err := resolveMember(ctx, st, "", opts.Target)
 		if err != nil {
 			return store.Member{}, err
 		}
@@ -106,7 +106,7 @@ func Enroll(ctx context.Context, home string, st *store.Store, self node.Node, c
 		}
 		member, req.Pub, req.Endorsement = m, m.PublicKey, opts.Endorsement
 	case node.TierService:
-		member = store.Member{Node: node.IDOf(opts.Pub), PublicKey: opts.Pub, Tier: node.TierService, Via: viaRelay, By: self.ID(), At: st.Now()}
+		member = store.Member{Mesh: cfg.Mesh, Node: node.IDOf(opts.Pub), PublicKey: opts.Pub, Name: opts.Name, Tier: node.TierService, Via: viaRelay, By: self.ID(), At: st.Now()}
 		req.Pub, req.Allow = opts.Pub, &opts.Allow
 	default:
 		return store.Member{}, fmt.Errorf("pairing: enroll admits owner or service, not %q", opts.Tier)
@@ -132,10 +132,12 @@ func Enroll(ctx context.Context, home string, st *store.Store, self node.Node, c
 	if err := c.Call(ctx, http.MethodPost, "/v1/enroll", req, nil); err != nil {
 		return store.Member{}, fmt.Errorf("enroll %s: %w", member.Node, err)
 	}
-	if opts.Tier == node.TierService {
-		if err := st.PutMember(ctx, member); err != nil {
-			return store.Member{}, err
-		}
+	member.Mesh = cfg.Mesh
+	if opts.Name != "" {
+		member.Name = opts.Name
+	}
+	if err := st.PutMember(ctx, member); err != nil {
+		return store.Member{}, err
 	}
 	n, err := relay.Open(home, st, self, cfg)
 	if err != nil {

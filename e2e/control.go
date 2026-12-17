@@ -15,6 +15,7 @@ type Control struct {
 	Tier   string          `json:"tier"`
 	Reason string          `json:"reason"`
 	By     string          `json:"by"`
+	Name   string          `json:"name,omitempty"`
 	Epoch  uint64          `json:"epoch"`
 	At     string          `json:"at"`
 	ID     string          `json:"id"`
@@ -33,6 +34,9 @@ func (c *Control) UnmarshalJSON(b []byte) error {
 }
 
 func (c Control) Message() []byte {
+	if c.Name != "" {
+		return []byte(joinLines("cci-mesh/control/v1", c.Type, c.Mesh, c.Node, b64(c.Pub), c.Tier, c.Reason, c.By, u64(c.Epoch), c.At, c.ID, c.Name))
+	}
 	return []byte(joinLines("cci-mesh/control/v1", c.Type, c.Mesh, c.Node, b64(c.Pub), c.Tier, c.Reason, c.By, u64(c.Epoch), c.At, c.ID))
 }
 

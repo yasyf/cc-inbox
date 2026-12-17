@@ -202,7 +202,7 @@ func closureKeys(lane, topic string, kind kinds.Kind, refs Refs) []string {
 
 func (r collectRow) showsLaneTurn() bool {
 	switch kinds.Kind(r.kind) {
-	case kinds.Claim, kinds.Peer, kinds.Digest:
+	case kinds.Claim, kinds.Peer, kinds.Digest, kinds.Presence:
 		return false
 	}
 	return !r.handoffToCCN
