@@ -232,6 +232,9 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 			}
 		}
 		r.Lane, r.Kind, r.Text, r.Source = lane, k, text, "post"
+		if self.Session != "" {
+			r.Session = self.String()
+		}
 		if census != "" {
 			r.Fields.Census = &store.Census{}
 			if err := json.Unmarshal([]byte(census), r.Fields.Census); err != nil {
@@ -721,11 +724,17 @@ func namedLane(ctx context.Context, st *store.Store, self store.PeerKey) (string
 
 func replyTo(ctx context.Context, st *store.Store, reply store.Record) ([]string, error) {
 	answered, err := st.Get(ctx, reply.Re)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (answered.Lane == "" || answered.Lane == reply.Lane && answered.Drive == reply.Drive) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("--re #%d: %w", reply.Re, err)
+	}
+	if answered.Origin != "" && answered.Session != "" {
+		return []string{store.PeerAddressOn(answered.Origin, answered.Session)}, nil
+	}
+	if answered.Lane == "" || answered.Lane == reply.Lane && answered.Drive == reply.Drive {
+		return nil, nil
 	}
 	to := answered.Lane
 	if answered.Drive != reply.Drive {

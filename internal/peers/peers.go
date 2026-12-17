@@ -164,6 +164,7 @@ func inferRole(ctx context.Context, st *store.Store, k store.PeerKey) (string, e
 // and with the claims a ref selector matched.
 type View struct {
 	store.Peer
+	User      string        `json:"user,omitempty"`
 	Name      string        `json:"name,omitempty"`
 	Address   string        `json:"address,omitempty"`
 	Status    string        `json:"status,omitempty"`
@@ -278,11 +279,16 @@ func resolve(ctx context.Context, st *store.Store, f Filter, lanes []string) ([]
 	if lanes == nil {
 		capacity += len(windows)
 	}
+	names, err := st.MemberNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]View, 0, capacity)
 	for _, p := range rows {
 		v := View{Peer: p, Live: live(p, now, procs), Claims: claimed[p.Key()]}
 		if p.Origin != "" {
 			v.Address = store.PeerAddressOn(p.Origin, p.Key().String())
+			v.User = names[p.Origin]
 		}
 		if p.Agent != "" || p.Origin != "" {
 			v.Name = p.AgentName
@@ -382,7 +388,7 @@ func (f Filter) matches(v View) bool {
 		(f.Repo == "" || v.Repo == f.Repo || v.Remote == f.Repo) &&
 		(worktree == "" || v.Worktree == worktree || v.Cwd == worktree) &&
 		(f.Branch == "" || v.Branch == f.Branch) &&
-		(q == "" || strings.Contains(strings.ToLower(strings.Join(append([]string{v.Name, v.Description, v.Branch, v.Lane, v.Drive, v.Cwd}, v.Tags...), " ")), q))
+		(q == "" || strings.Contains(strings.ToLower(strings.Join(append([]string{v.Name, v.User, v.Description, v.Branch, v.Lane, v.Drive, v.Cwd}, v.Tags...), " ")), q))
 }
 
 // LastSeen is the newer of the peer's last sighting and its last status.
@@ -402,6 +408,9 @@ func (v View) Line(now time.Time) string {
 		name = "-"
 	}
 	fmt.Fprintf(&b, "%s %s", name, v.Role)
+	if v.User != "" {
+		fmt.Fprintf(&b, " user=%s", v.User)
+	}
 	if v.Drive != "" {
 		fmt.Fprintf(&b, " drive=%s", v.Drive)
 	}
@@ -439,7 +448,11 @@ func (v View) Line(now time.Time) string {
 	for _, t := range v.Tags {
 		fmt.Fprintf(&b, " #%s", t)
 	}
-	fmt.Fprintf(&b, " session=%s", v.Thread())
+	if v.User != "" {
+		fmt.Fprintf(&b, " session=%s/%s", v.User, v.Thread())
+	} else {
+		fmt.Fprintf(&b, " session=%s", v.Thread())
+	}
 	if v.Address != "" {
 		fmt.Fprintf(&b, " -> %s", v.Address)
 	}
