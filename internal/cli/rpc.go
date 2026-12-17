@@ -327,16 +327,9 @@ func callerPID(ctx context.Context) int {
 	return os.Getpid()
 }
 
-func claudePID(ctx context.Context) int {
+func callerWindow(ctx context.Context) procs.Window {
 	if inv := invoked(ctx); inv != nil {
-		return procs.FindAncestor(inv.pid, procs.IsClaude)
+		return procs.FindWindow(inv.pid)
 	}
-	return procs.ClaudePID()
-}
-
-func piPID(ctx context.Context) int {
-	if inv := invoked(ctx); inv != nil {
-		return procs.FindAncestor(inv.pid, procs.IsPi)
-	}
-	return procs.PiPID()
+	return procs.CurrentWindow()
 }

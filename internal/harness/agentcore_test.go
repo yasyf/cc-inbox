@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -250,5 +251,81 @@ func TestAgentCoreLivenessAndHealthPing(t *testing.T) {
 	mismatch.ID = "other-id"
 	if mismatch.Healthy(context.Background(), procs) {
 		t.Fatal("Healthy() with mismatched session_id = true, want false")
+	}
+}
+
+func TestRunningFallsBackToNativeWhenV1EntryDead(t *testing.T) {
+	deadCmd := exec.Command("true")
+	if err := deadCmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	deadPID := deadCmd.Process.Pid
+
+	p, err := process.NewProcess(int32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := p.CreateTime()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	configDir := t.TempDir()
+	agentCoreDir := t.TempDir()
+	ctx := harness.WithAgentCoreDir(harness.WithConfigDir(context.Background(), configDir), agentCoreDir)
+
+	if err := os.MkdirAll(filepath.Join(configDir, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nativeBody, err := json.Marshal(map[string]any{
+		"pid":                 os.Getpid(),
+		"sessionId":           "cc-live-native",
+		"cwd":                 "/repo",
+		"procStart":           time.UnixMilli(created).UTC().Format(time.ANSIC),
+		"messagingSocketPath": "/tmp/native-cc.sock",
+		"name":                "native-claude",
+		"status":              "busy",
+		"statusUpdatedAt":     time.Now().UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "sessions", "live.json"), nativeBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := harness.WriteAgentCoreSession(ctx, harness.AgentCoreSession{
+		V:            1,
+		ID:           "cc-live-native",
+		Harness:      "claude-code",
+		PID:          deadPID,
+		PIDStartedMs: created,
+		Cwd:          "/repo",
+		StartedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok, err := harness.Running(ctx, "cc-live-native")
+	if err != nil || !ok {
+		t.Fatalf("Running() = %+v, %v, %v; want live native session", got, ok, err)
+	}
+	if got.PID != os.Getpid() || got.Socket != "/tmp/native-cc.sock" {
+		t.Fatalf("Running() returned wrong session: %+v", got)
+	}
+
+	if _, err := harness.WriteAgentCoreSession(ctx, harness.AgentCoreSession{
+		V:            1,
+		ID:           "cc-dead-both",
+		Harness:      "claude-code",
+		PID:          deadPID,
+		PIDStartedMs: created,
+		Cwd:          "/repo",
+		StartedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := harness.Running(ctx, "cc-dead-both"); err != nil || ok {
+		t.Fatalf("Running(dead-both) = %v, %v; want false, nil", ok, err)
 	}
 }

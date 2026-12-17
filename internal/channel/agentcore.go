@@ -22,7 +22,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/store"
 )
 
-func ServeV1(ctx context.Context, st *store.Store, window, proc store.Window, sink *delivery.AgentCoreSink, in io.Reader) error {
+func ServeV1(ctx context.Context, st *store.Store, window, proc store.Window, resumed bool, sink *delivery.AgentCoreSink, in io.Reader) error {
 	owner, err := st.ClaimChannel(window, proc, true)
 	if err != nil {
 		return err
@@ -30,9 +30,13 @@ func ServeV1(ctx context.Context, st *store.Store, window, proc store.Window, si
 	if owner != proc {
 		return nil
 	}
-	head, err := st.MaxSeq(ctx)
-	if err != nil {
-		return err
+	var started *int64
+	if !resumed {
+		head, err := st.MaxSeq(ctx)
+		if err != nil {
+			return err
+		}
+		started = &head
 	}
 	streamCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -55,7 +59,7 @@ func ServeV1(ctx context.Context, st *store.Store, window, proc store.Window, si
 		defer close(beating)
 		beat(streamCtx, st, window, owns)
 	}()
-	StreamV1(streamCtx, st, window, &head, owns, sink)
+	StreamV1(streamCtx, st, window, started, owns, sink)
 	<-beating
 	return nil
 }
@@ -92,7 +96,7 @@ func StreamV1(ctx context.Context, st *store.Store, window store.Window, started
 	}
 }
 
-func deliverV1(ctx context.Context, owns func() error, sink *delivery.AgentCoreSink, sub store.Subscription, seq int64, eventType, content string, meta map[string]string) error {
+func deliverV1(ctx context.Context, owns func() error, sink *delivery.AgentCoreSink, sub store.Subscription, subjectID string, seq int64, eventType, content string, meta map[string]string) error {
 	if owns != nil {
 		if err := owns(); err != nil {
 			return err
@@ -101,7 +105,7 @@ func deliverV1(ctx context.Context, owns func() error, sink *delivery.AgentCoreS
 	s := seq
 	_, err := sink.DeliverRaw(ctx, delivery.MessageDeliver{
 		Source:    Source,
-		SubjectID: sub.Drive,
+		SubjectID: subjectID,
 		Seq:       &s,
 		EventType: eventType,
 		DeliverAs: delivery.DeliverAuto,
@@ -147,7 +151,8 @@ func startLiveV1(ctx context.Context, st *store.Store, sub store.Subscription, s
 		return st.MoveCursors(ctx, moves)
 	}
 	text := fmt.Sprintf("%d records addressed to %s, #%d through #%d, came before this channel started and were not replayed; the inbox tool reads them, as does cci tail --reader %s --since %d", n, cmp.Or(sub.Reader, store.PeerAddress(sub.Session)), since+1, head, sub.Reader, since)
-	if err := deliverV1(ctx, owns, sink, sub, head, skippedKind, text, map[string]string{"seq": strconv.FormatInt(head, 10), "kind": skippedKind}); err != nil {
+	skipSubject := fmt.Sprintf("skipped:%s:%s:%d", sub.Drive, sub.Cursor, since)
+	if err := deliverV1(ctx, owns, sink, sub, skipSubject, head, skippedKind, text, map[string]string{"seq": strconv.FormatInt(head, 10), "kind": skippedKind}); err != nil {
 		return err
 	}
 	return st.MoveCursors(ctx, moves)
@@ -194,7 +199,7 @@ func replayV1(ctx context.Context, st *store.Store, sub store.Subscription, from
 		if err != nil {
 			return err
 		}
-		if err := deliverV1(ctx, owns, sink, sub, r.Seq, string(r.Kind), content, tagMeta(r)); err != nil {
+		if err := deliverV1(ctx, owns, sink, sub, cmp.Or(sub.Drive, r.Drive), r.Seq, string(r.Kind), content, tagMeta(r)); err != nil {
 			return err
 		}
 		moves := []store.CursorMove{{Name: sub.SentCursor(), Drive: sub.Drive, Seq: r.Seq}}
@@ -212,7 +217,8 @@ func replayV1(ctx context.Context, st *store.Store, sub store.Subscription, from
 	content := batchContent(rest, st.Now(), func(more int, since int64) string {
 		return fmt.Sprintf("+%d more; cci tail --reader %s --since %d reads them", more, sub.Reader, since)
 	})
-	if err := deliverV1(ctx, owns, sink, sub, last, batchKind, content, map[string]string{"seq": strconv.FormatInt(last, 10), "kind": batchKind}); err != nil {
+	replaySubject := fmt.Sprintf("replay:%s:%s:%d", sub.Drive, sub.Cursor, rest[0].Seq)
+	if err := deliverV1(ctx, owns, sink, sub, replaySubject, last, batchKind, content, map[string]string{"seq": strconv.FormatInt(last, 10), "kind": batchKind}); err != nil {
 		return err
 	}
 	return st.MoveCursors(ctx, []store.CursorMove{through})
@@ -280,7 +286,8 @@ func (b *batchV1) flush(ctx context.Context) error {
 		return fmt.Sprintf("+%d more; cci tail --to %s --claimed --kind %s --since %d reads them", more, f.Addressed, strings.Join(names, ","), since)
 	})
 	last := records[len(records)-1].Seq
-	if err := deliverV1(ctx, b.owns, b.sink, b.sub, last, batchKind, content, map[string]string{"seq": strconv.FormatInt(last, 10), "kind": batchKind}); err != nil {
+	batchSubject := fmt.Sprintf("batch:%s:%s:%d", b.sub.Drive, b.cursor, records[0].Seq)
+	if err := deliverV1(ctx, b.owns, b.sink, b.sub, batchSubject, last, batchKind, content, map[string]string{"seq": strconv.FormatInt(last, 10), "kind": batchKind}); err != nil {
 		return err
 	}
 	if err := b.st.MoveCursors(ctx, []store.CursorMove{{Name: b.cursor, Drive: f.Drive, Seq: last}}); err != nil {
@@ -351,7 +358,7 @@ func followV1(ctx context.Context, st *store.Store, sub store.Subscription, owns
 		if err != nil {
 			return err
 		}
-		if err := deliverV1(watchCtx, owns, sink, sub, r.Seq, string(r.Kind), content, tagMeta(r)); err != nil {
+		if err := deliverV1(watchCtx, owns, sink, sub, cmp.Or(sub.Drive, r.Drive), r.Seq, string(r.Kind), content, tagMeta(r)); err != nil {
 			return err
 		}
 		moves := []store.CursorMove{

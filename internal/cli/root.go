@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/yasyf/cc-interact/procs"
 
 	"github.com/yasyf/cc-inbox/cursorcloud"
 	"github.com/yasyf/cc-inbox/internal/daemon"
@@ -613,14 +614,26 @@ func SelfPeer(ctx context.Context) store.PeerKey {
 }
 
 func resolveEnvSession(ctx context.Context) string {
-	if s := cmp.Or(
-		getenv(ctx, cciSessionEnv),
-		getenv(ctx, piSessionEnv),
-		getenv(ctx, grokSessionEnv),
-		getenv(ctx, sessionEnv),
-		getenv(ctx, codexSessionEnv),
-		getenv(ctx, cursorConversationEnv),
-	); s != "" {
+	var s string
+	if callerWindow(ctx).Harness == procs.HarnessClaude {
+		s = cmp.Or(
+			getenv(ctx, cciSessionEnv),
+			getenv(ctx, sessionEnv),
+			getenv(ctx, grokSessionEnv),
+			getenv(ctx, codexSessionEnv),
+			getenv(ctx, cursorConversationEnv),
+		)
+	} else {
+		s = cmp.Or(
+			getenv(ctx, cciSessionEnv),
+			getenv(ctx, piSessionEnv),
+			getenv(ctx, grokSessionEnv),
+			getenv(ctx, sessionEnv),
+			getenv(ctx, codexSessionEnv),
+			getenv(ctx, cursorConversationEnv),
+		)
+	}
+	if s != "" {
 		return s
 	}
 	if sock := getenv(ctx, cursorAgentSocketEnv); sock != "" {

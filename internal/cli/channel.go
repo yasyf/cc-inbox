@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	mcp "github.com/yasyf/cc-interact/channel"
 	"github.com/yasyf/cc-interact/delivery"
+	"github.com/yasyf/cc-interact/procs"
 
 	"github.com/yasyf/cc-inbox/internal/channel"
 	"github.com/yasyf/cc-inbox/internal/harness"
@@ -236,7 +237,7 @@ func newChannelCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return channel.ServeV1(cmd.Context(), st, window, proc, sink, cmd.InOrStdin())
+				return channel.ServeV1(cmd.Context(), st, window, proc, resumed, sink, cmd.InOrStdin())
 			}
 			tools := channelTools()
 			if noTools {
@@ -281,7 +282,12 @@ func thisSession(ctx context.Context) (store.Window, string, error) {
 	if err != nil {
 		return store.Window{}, "", errors.Join(errNoSession, err)
 	}
-	session := cmp.Or(getenv(ctx, piSessionEnv), getenv(ctx, sessionEnv), getenv(ctx, cciSessionEnv))
+	var session string
+	if w := callerWindow(ctx); w.Harness == procs.HarnessClaude {
+		session = cmp.Or(getenv(ctx, sessionEnv), getenv(ctx, cciSessionEnv))
+	} else {
+		session = cmp.Or(getenv(ctx, piSessionEnv), getenv(ctx, sessionEnv), getenv(ctx, cciSessionEnv))
+	}
 	if session == "" {
 		if s, ok, serr := harness.AgentCoreSessionByPID(ctx, window.PID); serr == nil && ok {
 			session = s.ID
@@ -294,28 +300,33 @@ func thisSession(ctx context.Context) (store.Window, string, error) {
 }
 
 func thisWindow(ctx context.Context) (store.Window, error) {
-	if pid := piPID(ctx); pid != 0 {
-		return windowOf(pid)
+	if w := callerWindow(ctx); w.PID != 0 {
+		return windowOf(w.PID)
 	}
 	if sid := cmp.Or(getenv(ctx, piSessionEnv), getenv(ctx, cciSessionEnv)); sid != "" {
 		if s, ok, err := harness.AgentCoreSessionByID(ctx, sid); err == nil && ok && s.PID > 0 && s.Alive(harness.Procs{}) {
 			return windowOf(s.PID)
 		}
 	}
-	pid := claudePID(ctx)
-	if pid == 0 {
-		return store.Window{}, errNoSession
-	}
-	return windowOf(pid)
+	return store.Window{}, errNoSession
 }
 
 func v1DeliveryTarget(ctx context.Context, windowPID int) (harness.AgentCoreSession, bool, error) {
-	if sid := cmp.Or(getenv(ctx, piSessionEnv), getenv(ctx, cciSessionEnv), getenv(ctx, sessionEnv)); sid != "" {
+	ps := harness.Procs{}
+	w := callerWindow(ctx)
+	candidates := []string{getenv(ctx, piSessionEnv), getenv(ctx, cciSessionEnv), getenv(ctx, sessionEnv)}
+	if w.Harness == procs.HarnessClaude && (windowPID <= 0 || w.PID == windowPID) {
+		candidates = []string{getenv(ctx, sessionEnv), getenv(ctx, cciSessionEnv)}
+	}
+	for _, sid := range candidates {
+		if sid == "" {
+			continue
+		}
 		s, ok, err := harness.AgentCoreSessionByID(ctx, sid)
 		if err != nil {
 			return harness.AgentCoreSession{}, false, err
 		}
-		if ok && s.DeliverSocketPath() != "" {
+		if ok && s.DeliverSocketPath() != "" && s.Alive(ps) && (windowPID <= 0 || s.PID == windowPID) {
 			return s, true, nil
 		}
 	}

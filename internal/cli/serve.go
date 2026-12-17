@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yasyf/cc-interact/delivery"
+	"github.com/yasyf/cc-interact/procs"
 	"github.com/yasyf/daemonkit"
 
 	"github.com/yasyf/cc-inbox/internal/daemon"
@@ -366,10 +367,8 @@ func newHookCmd() *cobra.Command {
 }
 
 func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.Window) {
-	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || getenv(ctx, piSessionEnv) != "" || piPID(ctx) != 0 {
-		return
-	}
-	if window.PID <= 0 || claudePID(ctx) != window.PID {
+	w := callerWindow(ctx)
+	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || w.Harness != procs.HarnessClaude || window.PID <= 0 || w.PID != window.PID {
 		return
 	}
 	dir := p.Cwd
@@ -381,7 +380,7 @@ func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	startedAt := now
-	if existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID); err == nil && ok && existing.Harness == "claude-code" && existing.PID == window.PID && existing.StartedAt != "" {
+	if existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID); err == nil && ok && existing.Harness == "claude-code" && existing.PID == window.PID && existing.PIDStartedMs == window.Started && existing.StartedAt != "" {
 		startedAt = existing.StartedAt
 	}
 	var sessionFile *string
@@ -389,12 +388,11 @@ func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.
 		sf := p.TranscriptPath
 		sessionFile = &sf
 	}
-	name, status := "", "idle"
+	name := ""
 	if claudeDir, err := harness.Dir(ctx); err == nil {
 		if native, err := harness.Sessions(claudeDir); err == nil {
 			if s, ok := native[p.SessionID]; ok {
 				name = s.Name
-				status = cmp.Or(s.Status, status)
 			}
 		}
 	}
@@ -410,7 +408,6 @@ func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.
 		StartedAt:     startedAt,
 		UpdatedAt:     now,
 		Name:          name,
-		Status:        status,
 	}
 	if _, err := harness.WriteAgentCoreSession(ctx, entry); err != nil {
 		slog.Warn("cci: write agent-core session registry", "session", p.SessionID, "err", err)
@@ -418,11 +415,19 @@ func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.
 }
 
 func removeClaudeRegistryEntry(ctx context.Context, p hook.Payload) {
-	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() {
+	w := callerWindow(ctx)
+	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || w.Harness != procs.HarnessClaude || w.PID <= 0 {
+		return
+	}
+	window, err := windowOf(w.PID)
+	if err != nil {
 		return
 	}
 	existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID)
 	if err != nil || !ok || existing.Harness != "claude-code" {
+		return
+	}
+	if existing.PID != window.PID || existing.PIDStartedMs != window.Started {
 		return
 	}
 	if err := harness.RemoveAgentCoreSession(ctx, p.SessionID); err != nil {

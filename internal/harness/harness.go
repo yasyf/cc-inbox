@@ -202,12 +202,10 @@ func Transcript(ctx context.Context, session string) (string, error) {
 
 // Running finds the window session runs in, when its process still runs.
 func Running(ctx context.Context, session string) (Session, bool, error) {
+	procs := Procs{}
 	if s, ok, err := AgentCoreSessionByID(ctx, session); err != nil {
 		return Session{}, false, err
-	} else if ok {
-		if !s.Alive(Procs{}) {
-			return Session{}, false, nil
-		}
+	} else if ok && s.Alive(procs) {
 		return s.Session(), true, nil
 	}
 	dir, err := Dir(ctx)
@@ -219,7 +217,7 @@ func Running(ctx context.Context, session string) (Session, bool, error) {
 		return Session{}, false, err
 	}
 	s, ok := all[session]
-	if !ok || !s.Alive(Procs{}) {
+	if !ok || !s.Alive(procs) {
 		return Session{}, false, nil
 	}
 	return s, true, nil
