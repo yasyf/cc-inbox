@@ -250,12 +250,29 @@ func repairTarget(ctx context.Context, st *store.Store, sub store.Subscription, 
 
 func disconnected(ctx context.Context, st *store.Store, window store.Window, owns func() error) error {
 	sub, ok, err := st.Subscription(ctx, window)
-	if err != nil || !ok || sub.PeerOnly() {
+	if err != nil || !ok {
 		return err
 	}
 	t, err := repairTarget(ctx, st, sub, window)
 	if err != nil {
 		return err
+	}
+	if sub.PeerOnly() {
+		if !t.registered() {
+			return nil
+		}
+		if exited(window) {
+			_, err := supervisor.Launch(ctx, t.reg)
+			return err
+		}
+		if owns() != nil {
+			return nil
+		}
+		up, err := t.up(ctx)
+		if err != nil || !up {
+			return err
+		}
+		return t.typeLine(ctx, hook.ReconnectCommand)
 	}
 	lost := fmt.Sprintf("%s's cci channel disconnected: Claude Code closed it in window %d (session %s)", sub.Reader, window.PID, sub.Session)
 	text := lost + fmt.Sprintf(", so records to %s reach it only through its PostToolUse hook until it reconnects with %s", sub.Reader, hook.ReconnectCommand)
@@ -354,8 +371,16 @@ func deafened(ctx context.Context, st *store.Store, window store.Window, t tag, 
 	if err != nil {
 		return target{}, false, err
 	}
-	if err := inbox.Rewind(ctx, st, store.LaneCursor(store.PeerKey{Session: sub.Session}), sub.Drive, max(heard, floor)); err != nil || sub.PeerOnly() {
+	if err := inbox.Rewind(ctx, st, store.LaneCursor(store.PeerKey{Session: sub.Session}), sub.Drive, max(heard, floor)); err != nil {
 		return target{}, false, err
+	}
+	if sub.PeerOnly() {
+		tgt, err := repairTarget(ctx, st, sub, window)
+		if err != nil || !tgt.registered() {
+			return target{}, false, err
+		}
+		up, err := tgt.up(ctx)
+		return tgt, up && err == nil, err
 	}
 	if _, open, err := openDisconnect(ctx, st, sub); err != nil || open {
 		return target{}, false, err
@@ -576,7 +601,7 @@ func replay(ctx context.Context, st *store.Store, sub store.Subscription, channe
 	owner := slices.DeleteFunc(slices.Clone(missed), func(r store.Record) bool { return r.Kind != kinds.Owner })
 	rest := slices.DeleteFunc(missed, func(r store.Record) bool { return r.Kind == kinds.Owner })
 	for i, r := range owner {
-		content, err := tagContent((&render.Wire{Now: st.Now()}).Line(r, 0), r, sub.Reader)
+		content, err := tagContent((&render.Wire{Now: st.Now()}).Line(r, 0), r, sub, st.Self())
 		if err != nil {
 			return err
 		}
@@ -795,7 +820,7 @@ func follow(ctx context.Context, st *store.Store, sub store.Subscription, channe
 			return err
 		}
 		wire := render.Wire{Now: st.Now()}
-		content, err := tagContent(wire.Headed(r.At, line), r, sub.Reader)
+		content, err := tagContent(wire.Headed(r.At, line), r, sub, st.Self())
 		if err != nil {
 			return err
 		}
@@ -824,10 +849,17 @@ func tagMeta(r store.Record) map[string]string {
 	return meta
 }
 
-func tagContent(line string, r store.Record, reader string) (string, error) {
+func tagContent(line string, r store.Record, sub store.Subscription, self string) (string, error) {
+	f := sub.Filter()
 	addressed := slices.ContainsFunc(r.To, func(to string) bool {
+		if f.AddressesPeer(self, to) {
+			return true
+		}
+		if sub.Reader == "" {
+			return false
+		}
 		name, drive, _ := strings.Cut(to, "@")
-		return (drive == "" || drive == r.Drive) && store.SameLane(name, reader)
+		return (drive == "" || drive == r.Drive) && store.SameLane(name, sub.Reader)
 	})
 	if !addressed {
 		return render.WithBody(line, r), nil

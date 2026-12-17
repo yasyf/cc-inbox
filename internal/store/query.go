@@ -50,6 +50,7 @@ type Filter struct {
 	commitPRs      bool
 	Origin         string
 	Peer           string
+	Peers          []string
 	Kinds          []kinds.Kind
 	Mute           []kinds.Kind
 	MuteBroadcasts []kinds.Kind
@@ -432,10 +433,35 @@ func addressedTo(in string) string {
 }
 
 func (f Filter) peerAddresses(self string) []any {
-	if f.Peer == "" {
+	if f.Peer == "" && len(f.Peers) == 0 {
 		return nil
 	}
-	return []any{PeerAddress(f.Peer), PeerAddressOn(self, f.Peer)}
+	out := make([]any, 0, 2+len(f.Peers)*2)
+	add := func(addr string) {
+		if !slices.Contains(out, any(addr)) {
+			out = append(out, addr)
+		}
+	}
+	if f.Peer != "" {
+		add(PeerAddress(f.Peer))
+		add(PeerAddressOn(self, f.Peer))
+	}
+	for _, p := range f.Peers {
+		if p == "" {
+			continue
+		}
+		if strings.HasPrefix(p, "peer:") {
+			add(p)
+			continue
+		}
+		add(PeerAddress(p))
+		add(PeerAddressOn(self, p))
+	}
+	return out
+}
+
+func (f Filter) AddressesPeer(self, recipient string) bool {
+	return slices.Contains(f.peerAddresses(self), any(recipient))
 }
 
 func (f Filter) ownAddresses(self string) []any {
@@ -465,6 +491,12 @@ func PeerAddress(peer string) string {
 // PeerAddressOn reaches one session on another node, in any drive.
 func PeerAddressOn(node, session string) string {
 	return "peer:" + node + "/" + session
+}
+
+const UserRouterTarget = "router"
+
+func UserAddressOn(node string) string {
+	return PeerAddressOn(node, UserRouterTarget)
 }
 
 // SplitPeer splits the target of a peer: address into its node and the rest.
@@ -620,7 +652,7 @@ UNION ALL SELECT (SELECT MIN(lane) FROM records WHERE drive = ?1 AND lane > name
 }
 
 func (s *Store) query(ctx context.Context, f Filter, projection string) ([]Record, error) {
-	if f.Drive == "" && f.Peer == "" && f.ClaimedBy == "" {
+	if f.Drive == "" && f.Peer == "" && len(f.Peers) == 0 && f.ClaimedBy == "" {
 		return nil, ErrNoDrive
 	}
 	f, err := s.aliased(ctx, f)
