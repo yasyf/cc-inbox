@@ -452,6 +452,14 @@ func installMemberships(ctx context.Context, tx *sql.Tx) error {
 	return installProjection(ctx, tx, recordMemberships[:], "record membership")
 }
 
+func ensureProjection(ctx context.Context, tx *sql.Tx, objects []physicalObject, label string) error {
+	installed, err := projectionInstalled(ctx, tx, objects, label)
+	if err != nil || installed {
+		return err
+	}
+	return installProjection(ctx, tx, objects, label)
+}
+
 func installProjection(ctx context.Context, tx *sql.Tx, objects []physicalObject, label string) error {
 	for _, object := range objects {
 		if _, err := tx.ExecContext(ctx, object.sql); err != nil {

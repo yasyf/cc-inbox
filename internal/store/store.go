@@ -688,22 +688,22 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	if err := installProjection(ctx, tx, closerMemberships[:], "closer membership"); err != nil {
+	if err := ensureProjection(ctx, tx, closerMemberships[:], "closer membership"); err != nil {
 		return false, err
 	}
-	if err := installProjection(ctx, tx, refKeyObjects[:], "alias index"); err != nil {
+	if err := ensureProjection(ctx, tx, refKeyObjects[:], "alias index"); err != nil {
 		return false, err
 	}
-	if err := installProjection(ctx, tx, commitPRObjects[:], "commit index"); err != nil {
+	if err := ensureProjection(ctx, tx, commitPRObjects[:], "commit index"); err != nil {
 		return false, err
 	}
-	if err := installProjection(ctx, tx, recordMutationObjects[:], "record mutation"); err != nil {
+	if err := ensureProjection(ctx, tx, recordMutationObjects[:], "record mutation"); err != nil {
 		return false, err
 	}
-	if err := installProjection(ctx, tx, laneHoldObjects[:], "lane registry"); err != nil {
+	if err := ensureProjection(ctx, tx, laneHoldObjects[:], "lane registry"); err != nil {
 		return false, err
 	}
-	if err := installProjection(ctx, tx, laneHoldChangeObjects[:], "lane hold change"); err != nil {
+	if err := ensureProjection(ctx, tx, laneHoldChangeObjects[:], "lane hold change"); err != nil {
 		return false, err
 	}
 	if _, err := createQueryIndexes(ctx, tx); err != nil {
@@ -712,8 +712,14 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 	if err := createIncidentOwnerLock(s.home); err != nil {
 		return false, err
 	}
-	if err := installIncidentProjection(ctx, tx); err != nil {
+	installed, err = incidentProjectionInstalled(ctx, tx)
+	if err != nil {
 		return false, err
+	}
+	if !installed {
+		if err := installIncidentProjection(ctx, tx); err != nil {
+			return false, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
 		return false, fmt.Errorf("record schema version: %w", err)
