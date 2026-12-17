@@ -143,10 +143,14 @@ func (c *ToolCatalog) Call(ctx context.Context, name string, args json.RawMessag
 
 	runCtx := ctx
 	if v, ok := env["CLAUDE_CONFIG_DIR"]; ok {
-		runCtx = harness.WithConfigDir(runCtx, v)
+		resolved := resolveFromCWD(callCtx.CWD, v)
+		env["CLAUDE_CONFIG_DIR"] = resolved
+		runCtx = harness.WithConfigDir(runCtx, resolved)
 	}
 	if v, ok := env[harness.AgentCoreSessionsDirEnv]; ok {
-		runCtx = harness.WithAgentCoreDir(runCtx, v)
+		resolved := resolveFromCWD(callCtx.CWD, v)
+		env[harness.AgentCoreSessionsDirEnv] = resolved
+		runCtx = harness.WithAgentCoreDir(runCtx, resolved)
 	}
 	if v := env["PATH"]; v != "" {
 		runCtx = supervisor.WithPath(runCtx, v)
@@ -158,28 +162,38 @@ func (c *ToolCatalog) Call(ctx context.Context, name string, args json.RawMessag
 		cleanup func()
 	)
 	daemonHome := filepath.Clean(c.home)
-	overrideHome := strings.TrimSpace(env[homeEnv])
-	if overrideHome != "" && filepath.Clean(overrideHome) != daemonHome {
+	if abs, err := filepath.Abs(daemonHome); err == nil {
+		daemonHome = abs
+	}
+	overrideHome := resolveFromCWD(callCtx.CWD, env[homeEnv])
+	if overrideHome != "" {
 		targetHome := filepath.Clean(overrideHome)
-		st, err := store.Open(runCtx, targetHome)
-		if err != nil {
-			return toolserver.CallOutcome{
-				IsError: true,
-				Content: []toolserver.ContentBlock{{Type: "text", Text: err.Error()}},
-				Error:   &toolserver.ToolError{Code: "tool_error", Message: err.Error()},
-			}
+		if abs, err := filepath.Abs(targetHome); err == nil {
+			targetHome = abs
 		}
-		cleanup = func() { _ = st.Close() }
-		if err := configureStoreOwner(st, targetHome); err != nil {
-			cleanup()
-			return toolserver.CallOutcome{
-				IsError: true,
-				Content: []toolserver.ContentBlock{{Type: "text", Text: err.Error()}},
-				Error:   &toolserver.ToolError{Code: "tool_error", Message: err.Error()},
+		env[homeEnv] = targetHome
+		if targetHome != daemonHome {
+			st, err := store.Open(runCtx, targetHome)
+			if err != nil {
+				return toolserver.CallOutcome{
+					IsError: true,
+					Content: []toolserver.ContentBlock{{Type: "text", Text: err.Error()}},
+					Error:   &toolserver.ToolError{Code: "tool_error", Message: err.Error()},
+				}
 			}
+			cleanup = func() { _ = st.Close() }
+			if err := configureStoreOwner(st, targetHome); err != nil {
+				cleanup()
+				return toolserver.CallOutcome{
+					IsError: true,
+					Content: []toolserver.ContentBlock{{Type: "text", Text: err.Error()}},
+					Error:   &toolserver.ToolError{Code: "tool_error", Message: err.Error()},
+				}
+			}
+			callSt = st
 		}
-		callSt = st
-	} else {
+	}
+	if callSt == nil {
 		view := *c.st
 		if err := configureStoreOwner(&view, c.home); err != nil {
 			return toolserver.CallOutcome{
@@ -241,12 +255,21 @@ func (c *ToolCatalog) Call(ctx context.Context, name string, args json.RawMessag
 	}
 }
 
+func resolveFromCWD(cwd, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || filepath.IsAbs(trimmed) || cwd == "" {
+		return trimmed
+	}
+	return filepath.Join(cwd, trimmed)
+}
+
 func classifyToolError(msg string) string {
 	lower := strings.ToLower(msg)
 	switch {
 	case strings.HasPrefix(lower, "decode "),
 		strings.Contains(lower, ": no field "),
 		strings.Contains(lower, ": give "),
+		strings.Contains(lower, "expected json object"),
 		strings.Contains(lower, "unknown kind"):
 		return "invalid_arguments"
 	case strings.Contains(lower, "not found"),

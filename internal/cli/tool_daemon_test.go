@@ -4,19 +4,23 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/process"
 	"github.com/yasyf/daemonkit"
 
 	"github.com/yasyf/cc-inbox/internal/cli"
 	"github.com/yasyf/cc-inbox/internal/daemon"
+	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/store"
 	"github.com/yasyf/cc-inbox/internal/toolserver"
@@ -457,5 +461,356 @@ func TestToolDaemonSessionAttributionAndEnvIsolation(t *testing.T) {
 	}
 	if rLeaked, err := st.Get(t.Context(), 3); err == nil {
 		t.Fatalf("override post leaked into daemon default store: %+v", rLeaked)
+	}
+}
+
+func TestToolDaemonPostRejectsNullRecordsWithoutCrashing(t *testing.T) {
+	home := t.TempDir()
+	sockPath, st := startIsolatedToolDaemon(t, home)
+	client := dialToolsUDS(t, sockPath)
+	callCtx := map[string]any{
+		"harness":    "pi",
+		"session_id": "sess-null-records",
+		"cwd":        home,
+	}
+
+	out, isErr, frame := client.call("post", map[string]any{
+		"drive":   "d-null",
+		"lane":    "lane-a",
+		"records": []any{nil},
+	}, callCtx)
+	if !isErr || !strings.Contains(out, "expected JSON object") {
+		t.Fatalf("records:[null] = (%q, %v), want expected JSON object error", out, isErr)
+	}
+	if errObj, _ := frame["error"].(map[string]any); errObj["code"] != "invalid_arguments" {
+		t.Fatalf("records:[null] error code = %v, want invalid_arguments", errObj)
+	}
+
+	out, isErr, frame = client.call("post", map[string]any{
+		"drive":   "d-null",
+		"lane":    "lane-a",
+		"records": nil,
+	}, callCtx)
+	if !isErr {
+		t.Fatalf("records:null = (%q, %v), want error", out, isErr)
+	}
+	if errObj, _ := frame["error"].(map[string]any); errObj["code"] != "invalid_arguments" {
+		t.Fatalf("records:null error code = %v, want invalid_arguments", errObj)
+	}
+
+	okOut, isErr, _ := client.call("post", map[string]any{
+		"drive": "d-null",
+		"lane":  "lane-a",
+		"kind":  "note",
+		"text":  "daemon still alive after null records",
+	}, callCtx)
+	if isErr {
+		t.Fatalf("follow-up post after null records failed: %s", okOut)
+	}
+	got, err := st.Get(t.Context(), 1)
+	if err != nil || got.Text != "daemon still alive after null records" {
+		t.Fatalf("follow-up stored record = (%+v, %v)", got, err)
+	}
+}
+
+func TestToolDaemonRejectsNonRegularPathsAndBoundsRead(t *testing.T) {
+	home := t.TempDir()
+	workDir := t.TempDir()
+	sockPath, _ := startIsolatedToolDaemon(t, home)
+	client := dialToolsUDS(t, sockPath)
+	callCtx := map[string]any{
+		"harness":    "pi",
+		"session_id": "sess-paths",
+		"cwd":        workDir,
+	}
+
+	zeroOut, isErr, _ := client.call("post", map[string]any{
+		"drive": "d-paths",
+		"lane":  "lane-a",
+		"kind":  "note",
+		"text":  "try /dev/zero",
+		"path":  "/dev/zero",
+	}, callCtx)
+	if !isErr || !strings.Contains(zeroOut, "not a regular file") {
+		t.Fatalf("post path=/dev/zero = (%q, %v), want not a regular file", zeroOut, isErr)
+	}
+
+	fifoPath := filepath.Join(workDir, "blocked.fifo")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fifoStart := time.Now()
+	fifoOut, isErr, _ := client.call("post", map[string]any{
+		"drive": "d-paths",
+		"lane":  "lane-a",
+		"kind":  "note",
+		"text":  "try fifo",
+		"path":  fifoPath,
+	}, callCtx)
+	if !isErr || !strings.Contains(fifoOut, "not a regular file") {
+		t.Fatalf("post path=fifo = (%q, %v), want not a regular file", fifoOut, isErr)
+	}
+	if elapsed := time.Since(fifoStart); elapsed > 2*time.Second {
+		t.Fatalf("post path=fifo took %s, want immediate rejection", elapsed)
+	}
+
+	oversizedPath := filepath.Join(workDir, "oversized.txt")
+	f, err := os.Create(oversizedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate((16 << 20) + 1); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	bigPostOut, isErr, _ := client.call("post", map[string]any{
+		"drive": "d-paths",
+		"lane":  "lane-a",
+		"kind":  "note",
+		"text":  "oversized attachment",
+		"path":  oversizedPath,
+	}, callCtx)
+	if !isErr || !strings.Contains(bigPostOut, "exceeds") {
+		t.Fatalf("post oversized file = (%q, %v), want exceeds size error", bigPostOut, isErr)
+	}
+
+	const payloadLen = 256 * 1024
+	bigBodyPath := filepath.Join(workDir, "big.txt")
+	bigContent := "header line\n" + strings.Repeat("a", payloadLen)
+	if err := os.WriteFile(bigBodyPath, []byte(bigContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	postOut, isErr, _ := client.call("post", map[string]any{
+		"drive": "d-paths",
+		"lane":  "lane-a",
+		"kind":  "report",
+		"text":  "header line",
+		"path":  bigBodyPath,
+	}, callCtx)
+	if isErr {
+		t.Fatalf("post big regular file failed: %s", postOut)
+	}
+	seq, _, _ := strings.Cut(postOut, "\n")
+
+	readOut, isErr, _ := client.call("read", map[string]any{
+		"seqs":   []any{seq},
+		"budget": 100,
+	}, callCtx)
+	if isErr {
+		t.Fatalf("read big regular file failed: %s", readOut)
+	}
+	wantCut := fmt.Sprintf("... cut %d bytes; read seqs [%s] budget %d returns it whole", payloadLen-100, seq, payloadLen+1)
+	if !strings.Contains(readOut, wantCut) {
+		t.Fatalf("read cut notice = %q, want substring %q", readOut, wantCut)
+	}
+
+	if err := os.Remove(bigBodyPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(bigBodyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readFifoStart := time.Now()
+	readFifoOut, isErr, _ := client.call("read", map[string]any{
+		"seqs":   []any{seq},
+		"budget": 100,
+	}, callCtx)
+	if isErr || !strings.Contains(readFifoOut, "not a regular file") {
+		t.Fatalf("read replaced fifo = (%q, %v), want body error naming not a regular file", readFifoOut, isErr)
+	}
+	if elapsed := time.Since(readFifoStart); elapsed > 2*time.Second {
+		t.Fatalf("read replaced fifo took %s, want immediate rejection", elapsed)
+	}
+}
+
+func TestToolDaemonResolvesRelativeOverridesAgainstCallerCWD(t *testing.T) {
+	daemonCWD := t.TempDir()
+	clientCWD := t.TempDir()
+	t.Chdir(daemonCWD)
+
+	home := t.TempDir()
+	sockPath, st := startIsolatedToolDaemon(t, home)
+	client := dialToolsUDS(t, sockPath)
+
+	relHome := "rel-cci-home"
+	relClaude := "rel-claude"
+	relAgentCore := "rel-agent-core"
+	emptyClaude := "empty-claude"
+	emptyAgentCore := "empty-agent-core"
+
+	claudeSessions := filepath.Join(clientCWD, relClaude, "sessions")
+	if err := os.MkdirAll(claudeSessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(clientCWD, emptyClaude, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(clientCWD, emptyAgentCore), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	proc, err := process.NewProcess(int32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := proc.CreateTime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ccMeta, err := json.Marshal(map[string]any{
+		"pid":             os.Getpid(),
+		"sessionId":       "sess-rel-claude",
+		"cwd":             clientCWD,
+		"procStart":       time.UnixMilli(created).UTC().Format(time.ANSIC),
+		"name":            "rel-claude-win",
+		"status":          "idle",
+		"statusUpdatedAt": time.Now().UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeSessions, fmt.Sprintf("%d.json", os.Getpid())), ccMeta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	acDir := filepath.Join(clientCWD, relAgentCore)
+	if _, err := harness.WriteAgentCoreSession(harness.WithAgentCoreDir(t.Context(), acDir), harness.AgentCoreSession{
+		V:         1,
+		ID:        "sess-rel-agentcore",
+		Harness:   "pi",
+		PID:       os.Getpid(),
+		Cwd:       clientCWD,
+		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Name:      "pi",
+		Status:    "idle",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	postOut, isErr, _ := client.call("post", map[string]any{
+		"drive": "d-rel",
+		"lane":  "lane-rel",
+		"kind":  "note",
+		"text":  "stored via relative CCI_HOME",
+	}, map[string]any{
+		"harness":    "pi",
+		"session_id": "sess-rel-agentcore",
+		"cwd":        clientCWD,
+		"env": map[string]any{
+			"CCI_HOME":                relHome,
+			"CLAUDE_CONFIG_DIR":       relClaude,
+			"AGENT_CORE_SESSIONS_DIR": relAgentCore,
+		},
+	})
+	if isErr {
+		t.Fatalf("post with relative CCI_HOME failed: %s", postOut)
+	}
+
+	if _, err := os.Stat(filepath.Join(daemonCWD, relHome)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("relative CCI_HOME resolved against daemon cwd: stat = %v", err)
+	}
+	if _, err := st.Get(t.Context(), 1); err == nil {
+		t.Fatal("relative CCI_HOME post leaked into daemon default store")
+	}
+
+	relSt, err := store.Open(t.Context(), filepath.Join(clientCWD, relHome))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = relSt.Close() }()
+	got, err := relSt.Get(t.Context(), 1)
+	if err != nil || got.Text != "stored via relative CCI_HOME" || got.Session != "sess-rel-agentcore" {
+		t.Fatalf("record in client-cwd relative CCI_HOME = (%+v, %v)", got, err)
+	}
+
+	whoAC, isErr, _ := client.call("who", map[string]any{}, map[string]any{
+		"harness":    "pi",
+		"session_id": "sess-rel-agentcore",
+		"cwd":        clientCWD,
+		"env": map[string]any{
+			"CCI_HOME":                relHome,
+			"CLAUDE_CONFIG_DIR":       emptyClaude,
+			"AGENT_CORE_SESSIONS_DIR": relAgentCore,
+		},
+	})
+	if isErr || !strings.Contains(whoAC, "sess-rel") {
+		t.Fatalf("who with relative AGENT_CORE_SESSIONS_DIR = (%q, %v), want live session from client cwd", whoAC, isErr)
+	}
+
+	whoCC, isErr, _ := client.call("who", map[string]any{}, map[string]any{
+		"harness":    "claude-code",
+		"session_id": "sess-rel-claude",
+		"cwd":        clientCWD,
+		"env": map[string]any{
+			"CCI_HOME":                relHome,
+			"CLAUDE_CONFIG_DIR":       relClaude,
+			"AGENT_CORE_SESSIONS_DIR": emptyAgentCore,
+		},
+	})
+	if isErr || !strings.Contains(whoCC, "sess-rel") {
+		t.Fatalf("who with relative CLAUDE_CONFIG_DIR = (%q, %v), want live session from client cwd", whoCC, isErr)
+	}
+}
+
+func TestToolDaemonUnsentReplayUsesCallerInvocation(t *testing.T) {
+	home := t.TempDir()
+	workDir := t.TempDir()
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "daemon-poison-claude")
+	t.Setenv("PI_SESSION_ID", "daemon-poison-pi")
+	t.Setenv("CCI_SESSION_ID", "daemon-poison-cci")
+
+	sockPath, st := startIsolatedToolDaemon(t, home)
+	client := dialToolsUDS(t, sockPath)
+
+	unsentPath := filepath.Join(home, "unsent", "1.json")
+	if err := os.MkdirAll(filepath.Dir(unsentPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keptBody, err := json.Marshal(map[string]any{
+		"args": []string{"post", "--drive=d-unsent", "--lane=lane-a", "--kind=note", "--text=replayed unsent post"},
+		"dir":  workDir,
+		"at":   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unsentPath, keptBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, isErr, _ := client.call("post", map[string]any{
+		"drive": "d-unsent",
+		"lane":  "lane-a",
+		"kind":  "note",
+		"text":  "trigger unsent drain",
+	}, map[string]any{
+		"harness":    "pi",
+		"session_id": "sess-caller-replay",
+		"cwd":        workDir,
+	})
+	if isErr {
+		t.Fatalf("trigger post failed: %s", out)
+	}
+
+	if _, err := os.Stat(unsentPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unsent file still exists after drain: %v", err)
+	}
+
+	recs, err := st.Query(t.Context(), store.Filter{Drive: "d-unsent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, r := range recs {
+		if r.Text == "replayed unsent post" {
+			found = true
+			if r.Session != "sess-caller-replay" {
+				t.Fatalf("replayed unsent record session = %q, want sess-caller-replay", r.Session)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("replayed unsent post not found in store; records = %+v", recs)
 	}
 }

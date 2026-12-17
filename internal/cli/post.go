@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -142,7 +143,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 				text = args[0]
 			}
 			if text == "-" {
-				stdin, err := io.ReadAll(cmd.InOrStdin())
+				stdin, err := readBounded(cmd.Context(), cmd.InOrStdin(), maxAttachmentBytes)
 				if err != nil {
 					return postPlan{}, fmt.Errorf("post -: %w", err)
 				}
@@ -157,7 +158,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 				return postPlan{}, err
 			}
 		case r.Refs.Path != "":
-			body, err := os.ReadFile(r.Refs.Path)
+			body, _, err := readRegularFile(cmd.Context(), r.Refs.Path, maxAttachmentBytes)
 			if err != nil {
 				return postPlan{}, fmt.Errorf("--path: %w", err)
 			}
@@ -406,7 +407,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 		if !fromPath && utf8.RuneCountInString(text) > store.MaxText {
 			full := text
 			if r.Refs.Path != "" {
-				attached, err := os.ReadFile(r.Refs.Path)
+				attached, _, err := readRegularFile(cmd.Context(), r.Refs.Path, maxAttachmentBytes)
 				if err != nil {
 					return postPlan{}, fmt.Errorf("--path: %w", err)
 				}
@@ -428,7 +429,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 		if len(needsLane) > 0 && utf8.RuneCountInString(finalText) > store.MaxText {
 			attached := text
 			if r.Refs.Path != "" {
-				body, err := os.ReadFile(r.Refs.Path)
+				body, _, err := readRegularFile(cmd.Context(), r.Refs.Path, maxAttachmentBytes)
 				if err != nil {
 					return postPlan{}, fmt.Errorf("--path: %w", err)
 				}
@@ -552,6 +553,11 @@ func postBatch(cmd *cobra.Command, st *store.Store, path, lane, drive string) er
 	var said strings.Builder
 	refused := 0
 	for i, record := range records {
+		if record == nil {
+			refused++
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cci: --batch record %d: expected JSON object\n", i+1)
+			continue
+		}
 		p, notes, err := planRecord(cmd, st, at, record, lane, drive)
 		if err == nil && len(plans) > 0 && p.write.TTL != plans[0].write.TTL {
 			err = fmt.Errorf("its --ttl %s differs from the list's %s, and the list stores in one step under one ttl: post it apart", p.write.TTL, plans[0].write.TTL)
@@ -668,9 +674,13 @@ func autoSteerPosted(ctx context.Context, st *store.Store, records []store.Recor
 
 func readBatch(cmd *cobra.Command, path string) ([]byte, error) {
 	if path == "-" {
-		return io.ReadAll(cmd.InOrStdin())
+		raw, err := readBounded(cmd.Context(), cmd.InOrStdin(), maxAttachmentBytes)
+		if err != nil {
+			return nil, fmt.Errorf("--batch: %w", err)
+		}
+		return raw, nil
 	}
-	raw, err := os.ReadFile(callerPath(cmd.Context(), path)) //nolint:gosec // G304: the caller names its own batch file.
+	raw, _, err := readRegularFile(cmd.Context(), callerPath(cmd.Context(), path), maxAttachmentBytes)
 	if err != nil {
 		return nil, fmt.Errorf("--batch: %w", err)
 	}
@@ -1153,26 +1163,172 @@ func firstLine(text string) string {
 	return ""
 }
 
+const (
+	maxAttachmentBytes = 16 << 20
+	maxReadBudget      = 8 << 20
+	fileReadChunkBytes = 64 << 10
+)
+
+var errFileTooLarge = errors.New("exceeds maximum size")
+
+func isSpecialPath(abs string) bool {
+	return strings.HasPrefix(abs, "/dev/") || strings.HasPrefix(abs, "/proc/")
+}
+
+func directCLIStreamPath(abs string) bool {
+	return abs == os.DevNull || abs == "/dev/stdin" || strings.HasPrefix(abs, "/dev/fd/") || strings.HasPrefix(abs, "/proc/self/fd/")
+}
+
+func openRegularFile(path string) (*os.File, os.FileInfo, string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if isSpecialPath(abs) {
+		return nil, nil, "", fmt.Errorf("%s is not a regular file", path)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, "", fmt.Errorf("%s is not a regular file", path)
+	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil && isSpecialPath(realPath) {
+		return nil, nil, "", fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the caller names its own regular file, verified above and via f.Stat.
+	if err != nil {
+		return nil, nil, "", err
+	}
+	finfo, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, "", err
+	}
+	if !finfo.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, nil, "", fmt.Errorf("%s is not a regular file", path)
+	}
+	return f, finfo, abs, nil
+}
+
+func readBounded(ctx context.Context, r io.Reader, limit int64) ([]byte, error) {
+	var (
+		out bytes.Buffer
+		buf [fileReadChunkBytes]byte
+	)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		remaining := limit + 1 - int64(out.Len())
+		n := len(buf)
+		if int64(n) > remaining {
+			n = int(remaining)
+		}
+		got, err := r.Read(buf[:n])
+		if got > 0 {
+			out.Write(buf[:got])
+			if int64(out.Len()) > limit {
+				return nil, fmt.Errorf("%w (%d bytes)", errFileTooLarge, limit)
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return out.Bytes(), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func readRegularFile(ctx context.Context, path string, limit int64) ([]byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	f, info, abs, err := openRegularFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = f.Close() }()
+	if info.Size() > limit {
+		return nil, "", fmt.Errorf("%s %w (%d bytes)", path, errFileTooLarge, limit)
+	}
+	body, err := readBounded(ctx, f, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	return body, abs, nil
+}
+
+func readRegularPrefix(ctx context.Context, path string, limit int64) ([]byte, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	f, info, _, err := openRegularFile(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = f.Close() }()
+	var (
+		out    bytes.Buffer
+		buf    [fileReadChunkBytes]byte
+		gotEOF bool
+	)
+	for int64(out.Len()) < limit {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		remaining := limit - int64(out.Len())
+		n := len(buf)
+		if int64(n) > remaining {
+			n = int(remaining)
+		}
+		got, err := f.Read(buf[:n])
+		if got > 0 {
+			out.Write(buf[:got])
+		}
+		if errors.Is(err, io.EOF) {
+			gotEOF = true
+			break
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	if gotEOF {
+		return out.Bytes(), int64(out.Len()), nil
+	}
+	return out.Bytes(), max(info.Size(), int64(out.Len())), nil
+}
+
 func keepPath(cmd *cobra.Command, st *store.Store, path string) (string, error) {
 	var (
 		body []byte
 		err  error
 	)
 	if path == "-" {
-		body, err = io.ReadAll(cmd.InOrStdin())
+		body, err = readBounded(cmd.Context(), cmd.InOrStdin(), maxAttachmentBytes)
 	} else {
 		path = callerPath(cmd.Context(), path)
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			return "", fmt.Errorf("--path: %w", statErr)
-		}
 		abs, absErr := filepath.Abs(path)
 		if absErr != nil {
 			return "", fmt.Errorf("--path: %w", absErr)
 		}
-		body, err = os.ReadFile(path) //nolint:gosec // G304: the caller names its own body file.
-		if err == nil && info.Mode().IsRegular() && !strings.HasPrefix(abs, "/dev/") && !strings.HasPrefix(abs, "/proc/") {
-			return abs, refuseCredential("--path", body)
+		if invoked(cmd.Context()) == nil && directCLIStreamPath(abs) {
+			var f *os.File
+			f, err = os.Open(abs) //nolint:gosec // G304: direct CLI stream path (/dev/fd/*, /dev/stdin, /dev/null).
+			if err == nil {
+				body, err = readBounded(cmd.Context(), f, maxAttachmentBytes)
+				_ = f.Close()
+			}
+		} else {
+			var resolved string
+			body, resolved, err = readRegularFile(cmd.Context(), path, maxAttachmentBytes)
+			if err == nil {
+				return resolved, refuseCredential("--path", body)
+			}
 		}
 	}
 	if err != nil {
@@ -1201,15 +1357,15 @@ func readBody(cmd *cobra.Command, path string) (json.RawMessage, error) {
 		err error
 	)
 	if path == "-" {
-		raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), store.MaxBody+1))
+		raw, err = readBounded(cmd.Context(), cmd.InOrStdin(), store.MaxBody)
 	} else {
-		raw, err = os.ReadFile(callerPath(cmd.Context(), path)) //nolint:gosec // G304: the caller names its own body file.
+		raw, _, err = readRegularFile(cmd.Context(), callerPath(cmd.Context(), path), store.MaxBody)
+	}
+	if errors.Is(err, errFileTooLarge) {
+		return nil, fmt.Errorf("--body-file: body exceeds %d bytes", store.MaxBody)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("--body-file: %w", err)
-	}
-	if len(raw) > store.MaxBody {
-		return nil, fmt.Errorf("--body-file: body exceeds %d bytes", store.MaxBody)
 	}
 	if err := refuseCredential("--body-file", raw); err != nil {
 		return nil, err

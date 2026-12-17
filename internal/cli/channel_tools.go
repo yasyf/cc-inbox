@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,7 +246,13 @@ func postTool() mcp.Tool {
 			if err := json.Unmarshal(listed, &records); err != nil {
 				return "decode records: " + err.Error(), true
 			}
+			if records == nil {
+				return "decode records: expected JSON array", true
+			}
 			for i, r := range records {
+				if r == nil {
+					return fmt.Sprintf("records[%d]: expected JSON object", i), true
+				}
 				if err := unadvertised(r, items); err != nil {
 					return fmt.Sprintf("records[%d]: %s", i, err), true
 				}
@@ -396,22 +401,31 @@ func readTool() mcp.Tool {
 			if err != nil {
 				return err.Error(), true
 			}
-			share := max(cmp.Or(in.Budget, readBudget)/len(records), 1)
+			budget := min(cmp.Or(in.Budget, readBudget), maxReadBudget)
+			share := max(budget/len(records), 1)
 			var b strings.Builder
 			w := render.Wire{Now: time.Now()}
 			for _, r := range records {
+				if err := ctx.Err(); err != nil {
+					return err.Error(), true
+				}
 				b.WriteString(w.Line(r, 0) + "\n")
 				if r.Refs.Path == "" {
 					continue
 				}
-				body, err := os.ReadFile(r.Refs.Path)
+				prefix, total, err := readRegularPrefix(ctx, r.Refs.Path, int64(len(r.Text))+int64(share)+2)
 				if err != nil {
+					if ctx.Err() != nil {
+						return err.Error(), true
+					}
 					fmt.Fprintf(&b, "body: %v\n", err)
 					continue
 				}
-				body = inbox.BodyAfterText(body, r.Text)
-				if len(body) > share {
-					body = fmt.Appendf(body[:share:share], "\n... cut %d bytes; read seqs [%d] budget %d returns it whole", len(body)-share, r.Seq, len(body)+1)
+				body := inbox.BodyAfterText(prefix, r.Text)
+				fullLen := total - int64(len(prefix)) + int64(len(body))
+				if fullLen > int64(share) {
+					cutAt := min(len(body), share)
+					body = fmt.Appendf(body[:cutAt:cutAt], "\n... cut %d bytes; read seqs [%d] budget %d returns it whole", fullLen-int64(cutAt), r.Seq, fullLen+1)
 				}
 				if len(body) > 0 {
 					b.Write(bytes.TrimRight(body, "\n"))

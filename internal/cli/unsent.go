@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,11 +64,16 @@ type unsent struct {
 func untilStored(run func(*cobra.Command, []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		parent := cmd.Context()
+		if err := parent.Err(); err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(parent, postPatience)
 		defer cancel()
 		cmd.SetContext(ctx)
 		done := make(chan error, 1)
 		go func() { done <- run(cmd, args) }()
+		stall := time.NewTimer(postPatience + stallGrace)
+		defer stall.Stop()
 		var cause error
 		select {
 		case err := <-done:
@@ -80,7 +87,10 @@ func untilStored(run func(*cobra.Command, []string) error) func(*cobra.Command, 
 				return err
 			}
 			cause = err
-		case <-time.After(postPatience + stallGrace):
+		case <-parent.Done():
+			cancel()
+			return parent.Err()
+		case <-stall.C:
 			cancel()
 			cause = fmt.Errorf("the store did not answer within %s", postPatience)
 		}
@@ -211,10 +221,14 @@ func drainUnsent(ctx context.Context, cmd *cobra.Command) error {
 		return err
 	}
 	slices.Sort(kept)
-	self := replayProgram
-	if self == "" {
-		if self, err = os.Executable(); err != nil {
-			return err
+	inv := invoked(ctx)
+	var self string
+	if inv == nil {
+		self = replayProgram
+		if self == "" {
+			if self, err = os.Executable(); err != nil {
+				return err
+			}
 		}
 	}
 drain:
@@ -230,30 +244,23 @@ drain:
 		if err := json.Unmarshal(raw, &post); err != nil {
 			return fmt.Errorf("read the kept post %s: %w", path, err)
 		}
-		bounded, cancel := context.WithTimeout(ctx, drainBound)
-		child := exec.CommandContext(bounded, self, post.Args...) //nolint:gosec // G204: this cci, rerunning a post its sender ran.
-		child.Dir = post.Dir
-		child.Env = append(os.Environ(), unsentEnv+"="+path, "CCI_HOME="+home)
-		out, err := child.CombinedOutput()
-		timedOut := bounded.Err() != nil
-		cancel()
-		var exit *exec.ExitError
+		out, timedOut, busDown, err := replayUnsent(ctx, inv, self, home, path, post)
 		switch {
 		case err == nil:
 			if err := dropKept(path); err != nil {
 				return err
 			}
 			stored++
-		case timedOut, errors.As(err, &exit) && exit.ExitCode() == BusDownExit:
+		case timedOut, busDown:
 			break drain
 		default:
-			if err := os.WriteFile(path+refusedExt, append(raw, "\n"+strings.TrimSpace(string(out))+"\n"...), 0o600); err != nil { //nolint:gosec // G703: path is a kept post this cci home globbed under its own unsent directory.
+			if err := os.WriteFile(path+refusedExt, append(raw, "\n"+strings.TrimSpace(out)+"\n"...), 0o600); err != nil { //nolint:gosec // G703: path is a kept post this cci home globbed under its own unsent directory.
 				return err
 			}
 			if err := dropKept(path); err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "cci: the bus refused a post kept since %s: %s; it is at %s\n", post.At.In(pacific.Zone).Format(time.Kitchen), strings.TrimSpace(string(out)), path+refusedExt); err != nil {
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "cci: the bus refused a post kept since %s: %s; it is at %s\n", post.At.In(pacific.Zone).Format(time.Kitchen), strings.TrimSpace(out), path+refusedExt); err != nil {
 				return err
 			}
 		}
@@ -263,6 +270,39 @@ drain:
 	}
 	_, err = fmt.Fprintf(cmd.ErrOrStderr(), "cci: stored %d post(s) kept while the bus was down\n", stored)
 	return err
+}
+
+func replayUnsent(ctx context.Context, inv *invocation, self, home, path string, post unsent) (out string, timedOut, busDown bool, err error) {
+	bounded, cancel := context.WithTimeout(ctx, drainBound)
+	defer cancel()
+	if inv != nil {
+		env := maps.Clone(inv.env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		env[unsentEnv] = path
+		env[homeEnv] = home
+		replayInv := *inv
+		replayInv.env = env
+		replayInv.cwd = cmp.Or(post.Dir, inv.cwd)
+		replayCtx := context.WithValue(bounded, invocationKey{}, &replayInv)
+		stdout, stderr, runErr := runCCI(replayCtx, "", post.Args...)
+		combined := strings.TrimSpace(stdout + stderr)
+		if runErr != nil && !strings.Contains(combined, runErr.Error()) {
+			if combined != "" {
+				combined += "\n"
+			}
+			combined += runErr.Error()
+		}
+		var down *BusDown
+		return combined, bounded.Err() != nil, errors.As(runErr, &down) || store.Unstored(runErr), runErr
+	}
+	child := exec.CommandContext(bounded, self, post.Args...) //nolint:gosec // G204: this cci, rerunning a post its sender ran.
+	child.Dir = post.Dir
+	child.Env = append(os.Environ(), unsentEnv+"="+path, homeEnv+"="+home)
+	rawOut, runErr := child.CombinedOutput()
+	var exit *exec.ExitError
+	return string(rawOut), bounded.Err() != nil, errors.As(runErr, &exit) && exit.ExitCode() == BusDownExit, runErr
 }
 
 func drainWrites(ctx context.Context, cmd *cobra.Command, home string) (int, error) {
