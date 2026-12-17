@@ -985,6 +985,9 @@ func resolvePeer(ctx context.Context, st *store.Store, t, target string) (string
 
 func lookupPeer(ctx context.Context, st *store.Store, t, target string) (string, peers.View, error) {
 	origin, rest := store.SplitPeer(target)
+	if origin != "" && rest == store.UserRouterTarget {
+		return store.UserAddressOn(origin), peers.View{}, nil
+	}
 	if origin == "" {
 		if x, y, ok := strings.Cut(rest, "/"); ok && x != "" && y != "" {
 			nodes, err := st.MemberNodesByName(ctx, x)
@@ -993,6 +996,18 @@ func lookupPeer(ctx context.Context, st *store.Store, t, target string) (string,
 			}
 			if len(nodes) > 0 {
 				return lookupUserPeer(ctx, st, t, x, y, nodes)
+			}
+		} else if !strings.Contains(rest, "/") && rest != "" {
+			nodes, err := st.MemberNodesByName(ctx, rest)
+			if err != nil {
+				return "", peers.View{}, fmt.Errorf("--to %s: %w", t, err)
+			}
+			if len(nodes) > 0 {
+				chosen, err := pickUserNode(ctx, st, nodes)
+				if err != nil {
+					return "", peers.View{}, fmt.Errorf("--to %s: %w", t, err)
+				}
+				return store.UserAddressOn(chosen), peers.View{}, nil
 			}
 		}
 	}
@@ -1029,6 +1044,29 @@ func lookupPeer(ctx context.Context, st *store.Store, t, target string) (string,
 		return store.PeerAddressOn(v.Origin, v.Key().String()), v, nil
 	}
 	return store.PeerAddress(v.Key().String()), v, nil
+}
+
+func pickUserNode(ctx context.Context, st *store.Store, nodes []string) (string, error) {
+	if len(nodes) == 1 {
+		return nodes[0], nil
+	}
+	best := nodes[0]
+	var bestAt time.Time
+	hasLive := false
+	for _, n := range nodes {
+		views, err := peers.Resolve(ctx, st, peers.Filter{Origin: n})
+		if err != nil {
+			return "", err
+		}
+		if len(views) == 0 {
+			continue
+		}
+		at := views[0].LastSeen()
+		if !hasLive || at.After(bestAt) {
+			best, bestAt, hasLive = n, at, true
+		}
+	}
+	return best, nil
 }
 
 func lookupUserPeer(ctx context.Context, st *store.Store, t, user, target string, nodes []string) (string, peers.View, error) {

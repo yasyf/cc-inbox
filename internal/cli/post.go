@@ -361,8 +361,12 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 		}
 		for i := range records {
 			if len(records[i].To) == 0 && records[i].Re != 0 {
-				if records[i].To, err = replyTo(cmd.Context(), st, records[i]); err != nil {
+				var re int64
+				if records[i].To, re, err = replyTarget(cmd.Context(), st, records[i]); err != nil {
 					return postPlan{}, err
+				}
+				if re != 0 {
+					records[i].Re = re
 				}
 			}
 			if len(records[i].To) > 0 && !slices.ContainsFunc(records[i].To, func(t string) bool { return !addressesSelf(t, lane, records[i].Drive) }) {
@@ -723,24 +727,61 @@ func namedLane(ctx context.Context, st *store.Store, self store.PeerKey) (string
 }
 
 func replyTo(ctx context.Context, st *store.Store, reply store.Record) ([]string, error) {
+	to, _, err := replyTarget(ctx, st, reply)
+	return to, err
+}
+
+func replyTarget(ctx context.Context, st *store.Store, reply store.Record) ([]string, int64, error) {
 	answered, err := st.Get(ctx, reply.Re)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("--re #%d: %w", reply.Re, err)
+		return nil, 0, fmt.Errorf("--re #%d: %w", reply.Re, err)
+	}
+	selfRouter := store.UserAddressOn(st.Self())
+	for answered.Re != 0 && !slices.Contains(answered.To, selfRouter) {
+		parent, err := st.Get(ctx, answered.Re)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return nil, 0, fmt.Errorf("--re #%d: %w", reply.Re, err)
+		}
+		if !slices.Contains(parent.To, selfRouter) {
+			break
+		}
+		sender := senderPeer(parent)
+		if sender != "" && slices.Contains(answered.To, sender) {
+			break
+		}
+		answered = parent
 	}
 	if answered.Origin != "" && answered.Session != "" {
-		return []string{store.PeerAddressOn(answered.Origin, answered.Session)}, nil
+		return []string{store.PeerAddressOn(answered.Origin, answered.Session)}, answered.Seq, nil
+	}
+	if slices.Contains(answered.To, selfRouter) && answered.Session != "" && answered.Session != reply.Session {
+		return []string{store.PeerAddress(answered.Session)}, answered.Seq, nil
 	}
 	if answered.Lane == "" || answered.Lane == reply.Lane && answered.Drive == reply.Drive {
-		return nil, nil
+		return nil, answered.Seq, nil
 	}
 	to := answered.Lane
 	if answered.Drive != reply.Drive {
 		to += "@" + answered.Drive
 	}
-	return forwarded(ctx, st, reply.Drive, []string{to}, reply.Kind)
+	routed, err := forwarded(ctx, st, reply.Drive, []string{to}, reply.Kind)
+	return routed, answered.Seq, err
+}
+
+func senderPeer(r store.Record) string {
+	if r.Session == "" {
+		return ""
+	}
+	if r.Origin != "" {
+		return store.PeerAddressOn(r.Origin, r.Session)
+	}
+	return store.PeerAddress(r.Session)
 }
 
 func stemmed(ctx context.Context, st *store.Store, drive string, to []string) ([]string, error) {
