@@ -80,15 +80,24 @@ func Definition() (daemonkit.Daemon, error) {
 }
 
 type Product struct {
-	home     string
-	st       *store.Store
-	writes   *queue
-	reads    ReadAPI
-	http     *http.Server
-	done     chan struct{}
-	stopSync context.CancelFunc
-	synced   chan struct{}
+	home      string
+	st        *store.Store
+	writes    *queue
+	reads     ReadAPI
+	http      *http.Server
+	done      chan struct{}
+	tools     ToolsServer
+	toolsDone chan struct{}
+	stopSync  context.CancelFunc
+	synced    chan struct{}
 }
+
+type ToolsServer interface {
+	Serve(context.Context) error
+	CancelCalls()
+}
+
+type ToolsStarter func(context.Context, *store.Store, string, func()) (ToolsServer, error)
 
 type Runtime struct {
 	home     string
@@ -97,11 +106,16 @@ type Runtime struct {
 	failed   error
 	reads    func(context.Context, *store.Store) (ReadAPI, error)
 	commands func(context.Context, net.Listener, *store.Store, string) error
+	tools    ToolsStarter
 }
 
 // ServeCommands has the daemon run clients' commands over $CCI_HOME/cci.sock.
 func (r *Runtime) ServeCommands(serve func(context.Context, net.Listener, *store.Store, string) error) {
 	r.commands = serve
+}
+
+func (r *Runtime) ServeTools(start ToolsStarter) {
+	r.tools = start
 }
 
 type ReadAPI interface {
@@ -183,6 +197,12 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 	}
 	p.http.RegisterOnShutdown(feed.Close)
 	st.WriteThrough(p.writes)
+	if r.tools != nil {
+		if p.tools, err = r.tools(c.Context, st, r.home, func() { c.Stop(nil) }); err != nil {
+			return nil, errors.Join(err, p.writes.close(c.Context), reads.Close(), st.Close())
+		}
+		p.toolsDone = make(chan struct{})
+	}
 	var syncCtx context.Context
 	syncCtx, p.stopSync = context.WithCancel(context.Background())
 	var loops sync.WaitGroup
@@ -243,6 +263,14 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 		loops.Wait()
 		close(p.synced)
 	}()
+	if p.tools != nil {
+		go func() {
+			defer close(p.toolsDone)
+			if err := p.tools.Serve(syncCtx); err != nil && syncCtx.Err() == nil {
+				r.fail(c, fmt.Errorf("tool server: %w", err))
+			}
+		}()
+	}
 	go func() {
 		err := p.http.Serve(r.ln)
 		if !errors.Is(err, http.ErrServerClosed) {
@@ -486,7 +514,8 @@ func (p *Product) Handle(ctx context.Context, req daemonkit.Request) (daemonkit.
 
 func (p *Product) Drain(b daemonkit.Budget) error {
 	p.stopSync()
-	graceful, cancelGraceful := b.Share("http", 0.5).Context(context.Background())
+	work, tail := b.Reserve("settle", 0.35)
+	graceful, cancelGraceful := work.Share("http", 0.5).Context(context.Background())
 	defer cancelGraceful()
 	if err := p.http.Shutdown(graceful); errors.Is(err, context.DeadlineExceeded) {
 		if err := p.http.Close(); err != nil {
@@ -496,7 +525,10 @@ func (p *Product) Drain(b daemonkit.Budget) error {
 		return fmt.Errorf("drain http: %w", err)
 	}
 	<-p.done
-	ctx, cancel := b.Context(context.Background())
+	if err := p.drainTools(work, tail); err != nil {
+		return err
+	}
+	ctx, cancel := tail.Context(context.Background())
 	defer cancel()
 	select {
 	case <-p.synced:
@@ -504,6 +536,28 @@ func (p *Product) Drain(b daemonkit.Budget) error {
 		return fmt.Errorf("drain imports: %w", ctx.Err())
 	}
 	return p.writes.close(ctx)
+}
+
+func (p *Product) drainTools(grace, join daemonkit.Budget) error {
+	if p.toolsDone == nil {
+		return nil
+	}
+	graceCtx, cancelGrace := grace.Context(context.Background())
+	defer cancelGrace()
+	select {
+	case <-p.toolsDone:
+		return nil
+	case <-graceCtx.Done():
+	}
+	p.tools.CancelCalls()
+	joinCtx, cancelJoin := join.Context(context.Background())
+	defer cancelJoin()
+	select {
+	case <-p.toolsDone:
+		return nil
+	case <-joinCtx.Done():
+		return fmt.Errorf("drain tool server: %w", joinCtx.Err())
+	}
 }
 
 func recordMigration(ctx context.Context, st *store.Store, m store.Migration) {
@@ -517,6 +571,53 @@ func recordMigration(ctx context.Context, st *store.Store, m store.Migration) {
 	}
 }
 
-func (p *Product) Close(daemonkit.Budget) error {
+func (p *Product) Close(b daemonkit.Budget) error {
+	p.stopSync()
+	ctx, cancel := b.Context(context.Background())
+	defer cancel()
+	if p.done != nil {
+		select {
+		case <-p.done:
+		default:
+			_ = p.http.Close()
+			select {
+			case <-p.done:
+			case <-ctx.Done():
+				return fmt.Errorf("close: http server still active: %w", ctx.Err())
+			}
+		}
+	}
+	if p.toolsDone != nil {
+		select {
+		case <-p.toolsDone:
+		default:
+			p.tools.CancelCalls()
+			select {
+			case <-p.toolsDone:
+			case <-ctx.Done():
+				return fmt.Errorf("close: tool calls still active: %w", ctx.Err())
+			}
+		}
+	}
+	if p.synced != nil {
+		select {
+		case <-p.synced:
+		default:
+			select {
+			case <-p.synced:
+			case <-ctx.Done():
+				return fmt.Errorf("close: background loops still active: %w", ctx.Err())
+			}
+		}
+	}
+	if p.writes != nil {
+		select {
+		case <-p.writes.stopped:
+		default:
+			if err := p.writes.close(ctx); err != nil {
+				return fmt.Errorf("close: writes still active: %w", err)
+			}
+		}
+	}
 	return errors.Join(p.reads.Close(), p.st.Close())
 }

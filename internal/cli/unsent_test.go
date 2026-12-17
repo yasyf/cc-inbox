@@ -100,3 +100,41 @@ func TestAPostTheDaemonDidNotConfirmLandsOnceHoweverOftenItIsReplayed(t *testing
 		t.Fatalf("grep for the replayed post = %q, %v; want it stored once", out, err)
 	}
 }
+
+func TestUntilStoredCancellationReleasesWorkerImmediately(t *testing.T) {
+	t.Cleanup(cli.SetPostPatience(5 * time.Second))
+	started := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	wrapped := cli.UntilStored(func(*cobra.Command, []string) error {
+		close(started)
+		<-release
+		return nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- wrapped(cmd, nil)
+	}()
+	<-started
+
+	start := time.Now()
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("UntilStored after cancel = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("UntilStored took %s after cancel, want immediate return", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("UntilStored blocked past cancellation")
+	}
+}

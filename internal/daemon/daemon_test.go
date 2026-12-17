@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/yasyf/cc-inbox/internal/inbox"
 	"github.com/yasyf/cc-inbox/internal/kinds"
 	"github.com/yasyf/cc-inbox/internal/store"
+	"github.com/yasyf/cc-inbox/internal/toolserver"
 )
 
 func TestDaemonServesDigestAndHTTP(t *testing.T) {
@@ -171,5 +173,188 @@ func TestDaemonReportsAListenerFailure(t *testing.T) {
 	}
 	if err := rt.Err(); err == nil || !strings.Contains(err.Error(), "http listener") {
 		t.Fatalf("Err() = %v, want the listener failure", err)
+	}
+}
+
+type blockingToolCatalog struct {
+	st      *store.Store
+	started chan struct{}
+	done    chan struct{}
+	readErr error
+}
+
+func (c *blockingToolCatalog) Namespace() toolserver.ToolNamespace {
+	return toolserver.ToolNamespace{Name: "cci"}
+}
+
+func (c *blockingToolCatalog) Descriptors() []toolserver.ToolDescriptor {
+	return []toolserver.ToolDescriptor{{
+		Name:        "hold",
+		Description: "blocks until cancelled",
+		InputSchema: map[string]any{"type": "object"},
+	}}
+}
+
+func (c *blockingToolCatalog) HasTool(name string) bool { return name == "hold" }
+
+func (c *blockingToolCatalog) Call(ctx context.Context, _ string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+	close(c.started)
+	<-ctx.Done()
+	_, c.readErr = c.st.MaxSeq(context.WithoutCancel(ctx))
+	close(c.done)
+	return toolserver.CallOutcome{
+		IsError: true,
+		Content: []toolserver.ContentBlock{{Type: "text", Text: "cancelled"}},
+		Error:   &toolserver.ToolError{Code: "cancelled", Message: "cancelled"},
+	}
+}
+
+type testToolsServer struct {
+	srv *toolserver.Server
+	ln  *toolserver.Listener
+}
+
+func (s *testToolsServer) Serve(ctx context.Context) error {
+	defer func() { _ = s.ln.Close() }()
+	return s.srv.Serve(ctx, s.ln)
+}
+
+func (s *testToolsServer) CancelCalls() {
+	s.srv.CancelCalls()
+}
+
+func TestDaemonDrainsLiveToolCallsWithinBudgetAndBeforeStoreClose(t *testing.T) {
+	kit, err := os.MkdirTemp("/tmp", "cci-dk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(kit) })
+	t.Setenv("DAEMONKIT_HOME", kit)
+
+	sockDir, err := os.MkdirTemp("/tmp", "cci-ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "cci.sock")
+
+	home := t.TempDir()
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cat := &blockingToolCatalog{
+		started: make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	rt := daemon.New(home, ln, func(ctx context.Context, st *store.Store) (daemon.ReadAPI, error) {
+		return cli.NativeReadHandler(ctx, st, home)
+	})
+	rt.ServeTools(func(_ context.Context, st *store.Store, _ string, _ func()) (daemon.ToolsServer, error) {
+		cat.st = st
+		tln, err := toolserver.ListenAt(sockPath, "cci", "test")
+		if err != nil {
+			return nil, err
+		}
+		srv := toolserver.New(toolserver.Config{
+			Name:         "cci",
+			Version:      "test",
+			Catalog:      cat,
+			DrainTimeout: 10 * time.Second,
+		})
+		return &testToolsServer{srv: srv, ln: tln}, nil
+	})
+
+	d, err := daemon.Definition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Label = daemonkit.Label(fmt.Sprintf("com.yasyf.cc-inbox.test%d.drain", os.Getpid()))
+
+	type serveResult struct {
+		drained daemonkit.Drained
+		err     error
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan serveResult, 1)
+	go func() {
+		drained, err := daemonkit.Serve(ctx, d, rt.Start)
+		served <- serveResult{drained: drained, err: err}
+	}()
+
+	var conn net.Conn
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		conn, err = net.DialTimeout("unix", sockPath, 100*time.Millisecond)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			stop()
+			t.Fatalf("dial tool socket: %v", err)
+		}
+	}
+	defer func() { _ = conn.Close() }()
+
+	writeMsg := func(v map[string]any) {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write(append(raw, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader := bufio.NewReader(conn)
+	writeMsg(map[string]any{
+		"v":            1,
+		"type":         "hello",
+		"id":           "h-drain",
+		"min_v":        1,
+		"max_v":        1,
+		"client":       map[string]any{"name": "pi", "version": "0.1.0", "pid": os.Getpid()},
+		"capabilities": []string{"tools.call"},
+	})
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatalf("read hello.ok: %v", err)
+	}
+	writeMsg(map[string]any{
+		"v":         1,
+		"type":      "tools.call",
+		"id":        "tc-live",
+		"name":      "hold",
+		"arguments": map[string]any{},
+		"context":   map[string]any{"harness": "pi", "session_id": "s-drain", "cwd": home},
+	})
+
+	select {
+	case <-cat.started:
+	case <-time.After(3 * time.Second):
+		stop()
+		t.Fatal("live tool call did not start")
+	}
+
+	stopAt := time.Now()
+	stop()
+
+	select {
+	case res := <-served:
+		if res.err != nil {
+			t.Fatalf("Serve() = %v", res.err)
+		}
+		if len(res.drained.Abandoned) != 0 {
+			t.Fatalf("Serve() abandoned stages %v (elapsed %s), want all settled", res.drained.Abandoned, time.Since(stopAt))
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("daemonkit.Serve parked or outlived shutdown budget while draining live tool call")
+	}
+
+	select {
+	case <-cat.done:
+	default:
+		t.Fatal("Serve() returned while live tool call was still running")
+	}
+	if cat.readErr != nil {
+		t.Fatalf("store was closed under live tool call: %v", cat.readErr)
 	}
 }
