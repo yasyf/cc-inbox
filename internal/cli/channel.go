@@ -43,6 +43,10 @@ func (f *subscriptionFlags) bind(cmd *cobra.Command, cursorHelp string) {
 	cmd.Flags().StringVar(&f.cursor, "cursor", "", cursorHelp)
 }
 
+func (f *subscriptionFlags) hasScope() bool {
+	return f.drive != "" || f.reader != "" || len(f.kinds) > 0 || len(f.mute) > 0 || len(f.batch) > 0 || len(f.topic) > 0 || len(f.follow) > 0
+}
+
 func (f *subscriptionFlags) subscription(ctx context.Context, st *store.Store, session string, window store.Window, channeled bool, cursor string) (store.Subscription, error) {
 	reader := f.reader
 	if reader == "" {
@@ -349,7 +353,8 @@ func channelArgs(args []string) []string {
 
 func describe(sub store.Subscription) string {
 	if sub.PeerOnly() {
-		return "the records addressed to " + store.PeerAddress(sub.Session) + " and its claims from every drive"
+		addrs := append([]string{store.PeerAddress(sub.Session)}, sub.Peers...)
+		return "the records addressed to " + strings.Join(addrs, ", ") + " and its claims from every drive"
 	}
 	followed := make([]string, len(sub.Follow))
 	for i, f := range sub.Follow {

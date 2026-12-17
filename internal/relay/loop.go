@@ -23,6 +23,7 @@ type Loop struct {
 	id        e2e.Identity
 	onControl ControlHandler
 	onApply   func()
+	onMesh    func(string)
 }
 
 func NewLoop(home string, st *store.Store, id e2e.Identity) *Loop {
@@ -33,6 +34,8 @@ func (l *Loop) OnControl(h ControlHandler) { l.onControl = h }
 
 // OnApply registers a callback invoked after a pull inserts or releases records.
 func (l *Loop) OnApply(fn func()) { l.onApply = fn }
+
+func (l *Loop) OnMesh(fn func(string)) { l.onMesh = fn }
 
 type worker struct {
 	stop context.CancelFunc
@@ -88,11 +91,42 @@ func (l *Loop) start(ctx context.Context, mesh string) worker {
 	mctx, stop := context.WithCancel(ctx)
 	w := worker{stop: stop, done: make(chan struct{})}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
+	go func() { defer wg.Done(); l.syncSelf(mctx, mesh) }()
 	go func() { defer wg.Done(); l.pushing(mctx, mesh) }()
 	go func() { defer wg.Done(); l.every(mctx, mesh, "pull", l.pull) }()
 	go func() { wg.Wait(); stop(); close(w.done) }()
 	return w
+}
+
+func (l *Loop) syncSelf(ctx context.Context, mesh string) {
+	n, _, ok, err := l.node(mesh)
+	if err != nil || !ok || n.Config.Tier == e2e.TierPaired || n.Config.Delegation != nil {
+		return
+	}
+	if m, err := l.st.Member(ctx, mesh, l.id.ID()); err != nil || m.Name == "" {
+		backoff := time.Second
+		for ctx.Err() == nil {
+			n, _, ok, err = l.node(mesh)
+			if err == nil && !ok {
+				return
+			}
+			if err == nil {
+				_, err = n.SyncSelfMember(ctx)
+			}
+			if err == nil {
+				break
+			}
+			slog.Warn("relay self member sync failed", "mesh", mesh, "err", err, "retry", backoff)
+			if sleep(ctx, backoff) != nil {
+				return
+			}
+			backoff = min(2*backoff, maxBackoff)
+		}
+	}
+	if ctx.Err() == nil && l.onMesh != nil {
+		l.onMesh(mesh)
+	}
 }
 
 func (l *Loop) node(mesh string) (*Node, []Config, bool, error) {

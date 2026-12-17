@@ -192,10 +192,28 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 	loops.Go(func() {
 		p.bounceAsks(syncCtx)
 	})
+	keepRouter := func() {
+		r, _, err := supervisor.EnsureRouter(syncCtx, st)
+		if err != nil {
+			if syncCtx.Err() == nil {
+				slog.Warn("cci daemon could not register user router", "err", err)
+			}
+			return
+		}
+		if r.Alias == "" {
+			return
+		}
+		if _, running, err := harness.Running(syncCtx, r.Session); err == nil && !running {
+			if _, err := supervisor.Launch(syncCtx, r); err != nil && syncCtx.Err() == nil {
+				slog.Warn("cci daemon could not start user router", "err", err)
+			}
+		}
+	}
 	loops.Go(func() {
 		loop := relay.NewLoop(r.home, st, id)
 		loop.OnControl(pairing.Handler(r.home, st, id))
 		loop.OnApply(steerer.Kick)
+		loop.OnMesh(func(string) { keepRouter() })
 		loop.Run(syncCtx)
 	})
 	if steerer.Enabled() {
@@ -207,6 +225,9 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 	loops.Go(func() { indexTrigrams(syncCtx, st) })
 	loops.Go(func() { keepReadModel(syncCtx, st, r.home) })
 	loops.Go(func() {
+		if _, _, err := supervisor.EnsureRouter(syncCtx, st); err != nil && syncCtx.Err() == nil {
+			slog.Warn("cci daemon could not register user router", "err", err)
+		}
 		if err := supervisor.Keep(syncCtx, st); err != nil && syncCtx.Err() == nil {
 			slog.Warn("cci daemon could not start every registered session's tmux session", "err", err)
 		}

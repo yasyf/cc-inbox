@@ -352,6 +352,9 @@ func uniquePeerDrive(rows []store.Peer) string {
 
 func peerDrive(ctx context.Context, st *store.Store, target string) (string, error) {
 	origin, rest := store.SplitPeer(target)
+	if origin != "" && rest == store.UserRouterTarget {
+		return "", nil
+	}
 	if origin == "" {
 		if x, y, ok := strings.Cut(rest, "/"); ok && x != "" && y != "" {
 			nodes, err := st.MemberNodesByName(ctx, x)
@@ -364,6 +367,14 @@ func peerDrive(ctx context.Context, st *store.Store, target string) (string, err
 					return "", nil
 				}
 				return v.Drive, nil
+			}
+		} else if !strings.Contains(rest, "/") && rest != "" {
+			nodes, err := st.MemberNodesByName(ctx, rest)
+			if err != nil {
+				return "", err
+			}
+			if len(nodes) > 0 {
+				return "", nil
 			}
 		}
 	}

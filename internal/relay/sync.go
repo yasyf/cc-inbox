@@ -481,7 +481,42 @@ func (n *Node) Join(ctx context.Context) error {
 			return err
 		}
 	}
+	if _, err := n.SyncSelfMember(ctx); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (n *Node) SyncSelfMember(ctx context.Context) (string, error) {
+	if n.Config.Delegation != nil {
+		return "", nil
+	}
+	var mr membersResponse
+	if err := n.client().Call(ctx, http.MethodGet, "/v1/members?"+url.Values{"mesh": {n.Config.Mesh}}.Encode(), nil, &mr); err != nil {
+		return "", err
+	}
+	for _, m := range mr.Members {
+		if m.ID != n.Identity.ID() {
+			continue
+		}
+		if m.Name == "" {
+			return "", nil
+		}
+		if err := n.Store.PutMember(ctx, store.Member{
+			Mesh:      n.Config.Mesh,
+			Node:      n.Identity.ID(),
+			PublicKey: n.Identity.PublicKey(),
+			Name:      m.Name,
+			Tier:      node.Tier(n.Config.Tier),
+			Via:       "relay",
+			By:        m.By,
+			At:        m.At,
+		}); err != nil {
+			return "", err
+		}
+		return m.Name, nil
+	}
+	return "", nil
 }
 
 func (n *Node) Members(ctx context.Context) (map[string]e2e.Member, error) {

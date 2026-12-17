@@ -361,8 +361,12 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 		}
 		for i := range records {
 			if len(records[i].To) == 0 && records[i].Re != 0 {
-				if records[i].To, err = replyTo(cmd.Context(), st, records[i]); err != nil {
+				var re int64
+				if records[i].To, re, err = replyTarget(cmd.Context(), st, records[i]); err != nil {
 					return postPlan{}, err
+				}
+				if re != 0 {
+					records[i].Re = re
 				}
 			}
 			if len(records[i].To) > 0 && !slices.ContainsFunc(records[i].To, func(t string) bool { return !addressesSelf(t, lane, records[i].Drive) }) {
@@ -465,7 +469,7 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 	f.StringVar(&ownedBy, "owned-by", "", "with --kind decide, the lane that owns the one --to lane, such as the lane that maintains a script posting as that lane: stored as fields.attrs.owned-by: later asks, decides and defects addressed to the owned lane reach its owner, and the owner's successors, too; the newest such decide wins")
 	f.StringVar(&successor, "successor", "", "with --kind stand-down, the lane taking over the one --to lane: stored as fields.attrs.successor: later records addressed to the stood-down lane reach the successor too, and cci who marks the lane stood down")
 	f.StringVar(&r.Topic, "topic", "", "pairing key, e.g. #30427 or an incident name")
-	f.StringSliceVar(&r.To, "to", nil, "addressed lanes (repeatable); peer:<session prefix or name>[/<agent id or name>] reaches one session's root thread or one of its subagents here, peer:<agent id or name> one of this session's own subagents, a Workflow agent named by its label, peer:<node>/<session>[/<agent>] one on another node, and <lane>@<drive> a lane in another drive; a bare lane that registered on this drive stays on it, live or not; one that never did, which a live thread reads in exactly one other drive, is addressed <lane>@<that drive>, and in several the post is refused; a bare lane no live thread reads, no thread is bound as on this drive, and no record on it was posted as is accepted and read once that lane registers, unless the name looks like a slip for a live lane, such as one or two edits from it or an older number of it, which is refused naming that lane unless --force; a lane that stood down, or a stem whose every lane stood down, is refused before anything is written, naming its live successor or root, and an owner record or an owner-relay post so refused also raises a blocker to owner-relay; a name ending -<n> answers under its stem, the name without it: --to <stem> reaches the stem's newest live lane, a numbered name is stored as its stem while the stem reaches that same lane, and the post prints one line on stderr when no live session reads a --to lane (bare or <lane>@<drive>), naming its drive and when it was last seen or never seen (a long-running daemon declares exact lanes it reads with CCI_SESSION_ID=<id> cci announce --role daemon --pid <pid> --tag reads:<lane>@<drive>, and a lane whose newest post on that drive came from another node is not reported), or when several running lanes share its stem; owner and all always pass; a record every --to of which names the posting lane itself is refused, naming who wrote the record it answers, or, from an agent whose session holds that lane, naming the agent's own lane to post as, such as --lane handler or --lane builder")
+	f.StringSliceVar(&r.To, "to", nil, "addressed lanes (repeatable); peer:<user> reaches a member's local cci-router session (stored as peer:<node>/router, preferring the node with the newest live presence; an exact member name beats a session name), peer:<user>/<session prefix or name> a member's session on another node, peer:<session prefix or name>[/<agent id or name>] one session's root thread or one of its subagents here, peer:<agent id or name> one of this session's own subagents, a Workflow agent named by its label, peer:<node>/<session>[/<agent>] one on another node, and <lane>@<drive> a lane in another drive; a bare lane that registered on this drive stays on it, live or not; one that never did, which a live thread reads in exactly one other drive, is addressed <lane>@<that drive>, and in several the post is refused; a bare lane no live thread reads, no thread is bound as on this drive, and no record on it was posted as is accepted and read once that lane registers, unless the name looks like a slip for a live lane, such as one or two edits from it or an older number of it, which is refused naming that lane unless --force; a lane that stood down, or a stem whose every lane stood down, is refused before anything is written, naming its live successor or root, and an owner record or an owner-relay post so refused also raises a blocker to owner-relay; a name ending -<n> answers under its stem, the name without it: --to <stem> reaches the stem's newest live lane, a numbered name is stored as its stem while the stem reaches that same lane, and the post prints one line on stderr when no live session reads a --to lane (bare or <lane>@<drive>), naming its drive and when it was last seen or never seen (a long-running daemon declares exact lanes it reads with CCI_SESSION_ID=<id> cci announce --role daemon --pid <pid> --tag reads:<lane>@<drive>, and a lane whose newest post on that drive came from another node is not reported), or when several running lanes share its stem; owner and all always pass; a record every --to of which names the posting lane itself is refused, naming who wrote the record it answers, or, from an agent whose session holds that lane, naming the agent's own lane to post as, such as --lane handler or --lane builder")
 	f.StringVar(&r.ID, "id", "", "idempotency key; a repost with a key already in the drive returns the stored record as a duplicate")
 	f.StringSliceVar(&re, "re", nil, "number (#N or #N@node) or alias (t:<topic>, ccn:<id or text prefix>, card:<id>, pr#N, last:<kind>[:<lane>]) of the record this one answers or closes; an alias names its one open record, else its one record, and refuses naming the candidates; repeated, each gets its own record; with no --to, each is addressed to the lane that wrote the record it answers, as <lane>@<drive> when that record is on another drive")
 	f.StringSliceVar(&resolves, "resolves", nil, "number (#N or #N@node) or alias, as for --re but naming an open record, of the ask, decide, blocker, blocked, defect, hold or incident this record resolves; repeated or a comma list, the one record resolves every one; a --kind withdraw takes back any other record it names, as --re does")
@@ -723,24 +727,61 @@ func namedLane(ctx context.Context, st *store.Store, self store.PeerKey) (string
 }
 
 func replyTo(ctx context.Context, st *store.Store, reply store.Record) ([]string, error) {
+	to, _, err := replyTarget(ctx, st, reply)
+	return to, err
+}
+
+func replyTarget(ctx context.Context, st *store.Store, reply store.Record) ([]string, int64, error) {
 	answered, err := st.Get(ctx, reply.Re)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("--re #%d: %w", reply.Re, err)
+		return nil, 0, fmt.Errorf("--re #%d: %w", reply.Re, err)
+	}
+	selfRouter := store.UserAddressOn(st.Self())
+	for answered.Re != 0 && !slices.Contains(answered.To, selfRouter) {
+		parent, err := st.Get(ctx, answered.Re)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return nil, 0, fmt.Errorf("--re #%d: %w", reply.Re, err)
+		}
+		if !slices.Contains(parent.To, selfRouter) {
+			break
+		}
+		sender := senderPeer(parent)
+		if sender != "" && slices.Contains(answered.To, sender) {
+			break
+		}
+		answered = parent
 	}
 	if answered.Origin != "" && answered.Session != "" {
-		return []string{store.PeerAddressOn(answered.Origin, answered.Session)}, nil
+		return []string{store.PeerAddressOn(answered.Origin, answered.Session)}, answered.Seq, nil
+	}
+	if slices.Contains(answered.To, selfRouter) && answered.Session != "" && answered.Session != reply.Session {
+		return []string{store.PeerAddress(answered.Session)}, answered.Seq, nil
 	}
 	if answered.Lane == "" || answered.Lane == reply.Lane && answered.Drive == reply.Drive {
-		return nil, nil
+		return nil, answered.Seq, nil
 	}
 	to := answered.Lane
 	if answered.Drive != reply.Drive {
 		to += "@" + answered.Drive
 	}
-	return forwarded(ctx, st, reply.Drive, []string{to}, reply.Kind)
+	routed, err := forwarded(ctx, st, reply.Drive, []string{to}, reply.Kind)
+	return routed, answered.Seq, err
+}
+
+func senderPeer(r store.Record) string {
+	if r.Session == "" {
+		return ""
+	}
+	if r.Origin != "" {
+		return store.PeerAddressOn(r.Origin, r.Session)
+	}
+	return store.PeerAddress(r.Session)
 }
 
 func stemmed(ctx context.Context, st *store.Store, drive string, to []string) ([]string, error) {

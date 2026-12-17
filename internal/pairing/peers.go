@@ -58,15 +58,15 @@ func Peers(ctx context.Context, st *store.Store, self node.Node, cfgs []relay.Co
 	for _, m := range members {
 		if i, ok := idx[m.Node]; ok {
 			p := &out[i]
+			if p.Name == "" {
+				p.Name = m.Name
+			}
 			if m.Node != self.ID() {
 				if !slices.Contains(p.Meshes, m.Mesh) {
 					p.Meshes = append(p.Meshes, m.Mesh)
 				}
 				if !slices.Contains(p.Via, m.Via) {
 					p.Via = append(p.Via, m.Via)
-				}
-				if p.Name == "" {
-					p.Name = m.Name
 				}
 			}
 			continue

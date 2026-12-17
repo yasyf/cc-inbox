@@ -29,6 +29,7 @@ type Subscription struct {
 	Drive      string       `json:"drive"`
 	Follow     []Follow     `json:"follow,omitempty"`
 	Reader     string       `json:"reader"`
+	Peers      []string     `json:"peers,omitempty"`
 	Kinds      []kinds.Kind `json:"kinds"`
 	Mute       []kinds.Kind `json:"mute,omitempty"`
 	TopicKinds []kinds.Kind `json:"topic_kinds,omitempty"`
@@ -66,7 +67,7 @@ func (s Subscription) PeerOnly() bool {
 // kinds (other than applied release records) but those it mutes, and the
 // records its session's pull-request, build and stack claims route to it.
 func (s Subscription) Filter() Filter {
-	return Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat, QuietApplied: true}
+	return Filter{Drive: s.Drive, Follow: s.Follow, ClaimedBy: s.Session, Peer: s.Session, Peers: s.Peers, For: s.Reader, Kinds: s.Kinds, Mute: s.Batch, MuteBroadcasts: s.Mute, TopicKinds: s.TopicKinds, RepeatWindow: UrgentRepeat, QuietApplied: true}
 }
 
 // BatchFilter selects what the channel delivers together, never on arrival:
@@ -107,7 +108,7 @@ func (s *Store) WindowMail(ctx context.Context, k PeerKey, b Binding) (Filter, e
 	if err != nil || !ok {
 		return f, err
 	}
-	f.Mute, f.MuteBroadcasts = sub.Batch, sub.Mute
+	f.Mute, f.MuteBroadcasts, f.Peers = sub.Batch, sub.Mute, sub.Peers
 	return f, nil
 }
 

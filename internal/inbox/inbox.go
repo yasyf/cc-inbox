@@ -76,7 +76,7 @@ func Tail(ctx context.Context, st *store.Store, opts TailOptions, w io.Writer) (
 		default:
 			f.Since = st.Now().Add(-FreshCursor)
 		}
-		if f.Peer != "" {
+		if f.Peer != "" || len(f.Peers) > 0 {
 			if f.PeerAfter, err = st.CursorPeak(ctx, opts.Cursor); err != nil {
 				return TailResult{}, err
 			}
@@ -518,7 +518,7 @@ func addressedAhead(ctx context.Context, st *store.Store, f store.Filter, opts T
 		a.filter.For, a.filter.Addressed = "", f.For
 		a.filter.Kinds, a.filter.Lanes, a.filter.Topics = nil, nil, nil
 	}
-	a.filter.Peer, a.filter.PeerAfter = "", 0
+	a.filter.Peer, a.filter.Peers, a.filter.PeerAfter = "", nil, 0
 	a.filter.Limit = 0
 	sent, _, err := st.Cursor(ctx, addressedCursor(opts.Cursor), f.Drive)
 	if err != nil {
@@ -566,7 +566,7 @@ func directAhead(ctx context.Context, st *store.Store, f store.Filter, opts Tail
 	}
 	a := ahead{filter: f, delivered: map[int64]bool{}}
 	a.filter.To, a.filter.Addressed = "", f.To
-	a.filter.Peer, a.filter.PeerAfter = "", 0
+	a.filter.Peer, a.filter.Peers, a.filter.PeerAfter = "", nil, 0
 	a.filter.Limit = 0
 	sent, _, err := st.Cursor(ctx, directCursor(opts.Cursor), f.Drive)
 	if err != nil {

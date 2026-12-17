@@ -67,9 +67,14 @@ keeps its cursor; cci session rm ends it.`,
 			if window.PID != 0 {
 				channeled = channelsOn(ctx, window.PID)
 			}
-			sub, err := flags.subscription(ctx, st, session, window, channeled, "channel-"+args[0])
-			if err != nil {
-				return err
+			var sub store.Subscription
+			if fresh && !flags.hasScope() {
+				sub = store.Subscription{Session: session, Window: window, Cursor: cmp.Or(flags.cursor, "channel-"+args[0])}
+			} else {
+				sub, err = flags.subscription(ctx, st, session, window, channeled, "channel-"+args[0])
+				if err != nil {
+					return err
+				}
 			}
 			sub.Alias = args[0]
 			if cwd == "" {
@@ -181,7 +186,12 @@ func newSessionListCmd() *cobra.Command {
 				if up {
 					held = "tmux session " + r.Alias
 				}
-				if _, err := fmt.Fprintf(out, "%s: session %s %s, %s, drive %s as %s, cursor %s at #%d, notify %s\n", r.Alias, r.Session, state, held, r.Drive, r.Reader, r.Cursor, at, cmp.Or(strings.Join(r.Notify, ","), "communicator")); err != nil {
+				scope := fmt.Sprintf("drive %s as %s", r.Drive, r.Reader)
+				if r.PeerOnly() {
+					addrs := append([]string{store.PeerAddress(r.Session)}, r.Peers...)
+					scope = "peer " + strings.Join(addrs, ", ")
+				}
+				if _, err := fmt.Fprintf(out, "%s: session %s %s, %s, %s, cursor %s at #%d, notify %s\n", r.Alias, r.Session, state, held, scope, r.Cursor, at, cmp.Or(strings.Join(r.Notify, ","), "communicator")); err != nil {
 					return err
 				}
 				for _, detail := range [][2]string{{"cwd", r.Cwd}, {"command", r.Command}, {"resume prompt", r.ResumePrompt}} {
