@@ -156,7 +156,7 @@ func AgentCoreSessions(dir string) (map[string]AgentCoreSession, error) {
 		if e.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, name))
+		raw, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // G304: dir is the agent-core registry and name is one of its own .json entries.
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -185,7 +185,7 @@ func AgentCoreSessionByID(ctx context.Context, id string) (AgentCoreSession, boo
 		return AgentCoreSession{}, false, err
 	}
 	path := filepath.Join(dir, delivery.SanitizeSessionID(id)+".json")
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: path is the registry dir joined with a sanitized session id.
 	if errors.Is(err, os.ErrNotExist) {
 		return AgentCoreSession{}, false, nil
 	}
@@ -247,7 +247,7 @@ func WriteAgentCoreSession(ctx context.Context, entry AgentCoreSession) (string,
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create agent-core sessions dir: %w", err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: 0o700 is a private directory, which needs the execute bit.
 		return "", fmt.Errorf("chmod agent-core sessions dir: %w", err)
 	}
 	raw, err := json.Marshal(entry)

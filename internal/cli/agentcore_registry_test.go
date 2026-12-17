@@ -78,7 +78,7 @@ func TestClaudeCodeHooksWriteRegistryAndWhoListsEveryHarness(t *testing.T) {
 
 	run := func(stdin string, args ...string) (string, error) {
 		var out bytes.Buffer
-		cmd := NewRootCmd()
+		cmd := NewRootCmd() //nolint:contextcheck // the tree takes ctx from ExecuteContext, which contextcheck cannot follow.
 		cmd.SetIn(strings.NewReader(stdin))
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
@@ -87,10 +87,10 @@ func TestClaudeCodeHooksWriteRegistryAndWhoListsEveryHarness(t *testing.T) {
 			pid: clientPID,
 			cwd: cwd,
 			env: map[string]string{
-				"CCI_HOME":               home,
-				"CLAUDE_CONFIG_DIR":      configDir,
+				"CCI_HOME":                home,
+				"CLAUDE_CONFIG_DIR":       configDir,
 				"AGENT_CORE_SESSIONS_DIR": agentCoreDir,
-				"CLAUDE_CODE_SESSION_ID": ccSession,
+				"CLAUDE_CODE_SESSION_ID":  ccSession,
 			},
 			st: st,
 		})
@@ -436,7 +436,7 @@ func TestSessionEndMatchesPIDAndCreationTime(t *testing.T) {
 	ctxBase := harness.WithAgentCoreDir(harness.WithConfigDir(context.Background(), configDir), agentCoreDir)
 	runAs := func(clientPID int, stdin string, args ...string) error {
 		var out bytes.Buffer
-		cmd := NewRootCmd()
+		cmd := NewRootCmd() //nolint:contextcheck // the tree takes ctx from ExecuteContext, which contextcheck cannot follow.
 		cmd.SetIn(strings.NewReader(stdin))
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
@@ -550,7 +550,7 @@ func TestClaudeStartupDoesNotOverrideFreshNativeStatus(t *testing.T) {
 	ctxBase := harness.WithAgentCoreDir(harness.WithConfigDir(context.Background(), configDir), agentCoreDir)
 	run := func(stdin string, args ...string) (string, error) {
 		var out bytes.Buffer
-		cmd := NewRootCmd()
+		cmd := NewRootCmd() //nolint:contextcheck // the tree takes ctx from ExecuteContext, which contextcheck cannot follow.
 		cmd.SetIn(strings.NewReader(stdin))
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
