@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"os"
 	"testing"
@@ -92,4 +93,43 @@ func TestRelayVectors(t *testing.T) {
 func withSig(d e2e.Delegation, sig []byte) e2e.Delegation {
 	d.Sig = sig
 	return d
+}
+
+func TestControlMessageSignsName(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := e2e.Control{
+		V:      1,
+		Type:   e2e.ControlJoined,
+		Mesh:   "m",
+		Node:   e2e.NodeID(pub),
+		Pub:    pub,
+		Tier:   e2e.TierOwner,
+		Reason: "proof",
+		By:     "alice@example.com",
+		Epoch:  1,
+		At:     "2026-12-16T00:00:00Z",
+		ID:     "ctrl-1",
+	}
+	named := base
+	named.Name = "alice"
+	if got, want := string(named.Message()), string(base.Message())+"\nalice"; got != want {
+		t.Fatalf("named Message() = %q, want %q", got, want)
+	}
+	named.Sig = ed25519.Sign(priv, named.Message())
+	if !named.Verify(pub) {
+		t.Fatal("signed named control failed Verify")
+	}
+	tampered := named
+	tampered.Name = "bob"
+	if tampered.Verify(pub) {
+		t.Fatal("tampered Name verified")
+	}
+	stripped := named
+	stripped.Name = ""
+	if stripped.Verify(pub) {
+		t.Fatal("stripped Name verified")
+	}
 }
