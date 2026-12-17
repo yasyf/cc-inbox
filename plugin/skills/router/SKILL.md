@@ -31,7 +31,7 @@ For every incoming `<channel>` tag with sequence `<seq>`:
    Keeping `--re <seq>` ensures that when the target session replies with `--re` (either to `<seq>` or to the forwarded seq), `cci` threads the reply directly back to the original sender across nodes.
 
 4. **Otherwise start a new session in the matching checkout and hand it over.**
-   - Pick the local checkout for the repo the message is about (from `cci who --all` history or local checkouts under `~`), or the user's default checkout if no specific repo applies.
+   - Pick the checkout for the repo the message is about from the repos and worktrees that `cci who --all` lists. If none matches, reply with `cci post --re <seq> --kind answer` saying which repo you could not find, instead of searching the disk.
    - Register and start a fresh channel-enabled Claude session under a unique alias (`route-<topic>-<seq>`):
      ```sh
      cci session register <alias> --new --cwd <checkout> --command "claude --channels plugin:cc-inbox@cc-inbox" --resume-prompt "Handle cci #<seq> and reply with cci post --re <seq> --kind answer."
