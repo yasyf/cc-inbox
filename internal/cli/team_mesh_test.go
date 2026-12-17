@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/yasyf/cc-inbox/e2e"
 	"github.com/yasyf/cc-inbox/internal/cli"
+	"github.com/yasyf/cc-inbox/internal/inbox"
 	"github.com/yasyf/cc-inbox/internal/node"
 	"github.com/yasyf/cc-inbox/internal/pairing"
 	"github.com/yasyf/cc-inbox/internal/peers"
@@ -29,13 +29,13 @@ func runWithStdin(t *testing.T, stdin string, args ...string) (string, error) {
 	root.SetOut(&out)
 	root.SetErr(&out)
 	root.SetArgs(args)
-	err := root.Execute()
+	err := root.ExecuteContext(t.Context())
 	return out.String(), err
 }
 
 func openTestNode(t *testing.T, home string) (*store.Store, node.Node) {
 	t.Helper()
-	st, err := store.Open(context.Background(), home)
+	st, err := store.Open(t.Context(), home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func foundMesh(t *testing.T, srv *relaytest.Server, home string, st *store.Store
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Join(context.Background()); err != nil {
+	if err := n.Join(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -73,8 +73,12 @@ func proofJoinCLI(t *testing.T, founderHome string, founderSt *store.Store, foun
 				return
 			case <-tick.C:
 				cfg, ok, err := relay.LoadConfig(founderHome, founderMesh)
-				if err != nil || !ok {
-					syncErr <- fmt.Errorf("load founder config %s: ok=%v err=%v", founderMesh, ok, err)
+				if err != nil {
+					syncErr <- fmt.Errorf("load founder config %s: %w", founderMesh, err)
+					return
+				}
+				if !ok {
+					syncErr <- fmt.Errorf("load founder config %s: not found", founderMesh)
 					return
 				}
 				n, err := relay.Open(founderHome, founderSt, founderID, cfg)
@@ -82,7 +86,7 @@ func proofJoinCLI(t *testing.T, founderHome string, founderSt *store.Store, foun
 					syncErr <- err
 					return
 				}
-				if _, err := n.Pull(context.Background(), 0, pairing.Handler(founderHome, founderSt, founderID)); err != nil {
+				if _, err := n.Pull(t.Context(), 0, pairing.Handler(founderHome, founderSt, founderID)); err != nil {
 					syncErr <- err
 					return
 				}
@@ -91,7 +95,8 @@ func proofJoinCLI(t *testing.T, founderHome string, founderSt *store.Store, foun
 	}()
 
 	t.Setenv("CCI_HOME", joinerHome)
-	args := []string{"relay", "join", "--url", url, "--mesh", founderMesh, "--proof", "-", "--poll", "10ms", "--wait", "15s"}
+	args := make([]string, 0, 12+2*len(routes))
+	args = append(args, "relay", "join", "--url", url, "--mesh", founderMesh, "--proof", "-", "--poll", "10ms", "--wait", "15s")
 	for _, r := range routes {
 		args = append(args, "--route", r)
 	}
@@ -119,7 +124,7 @@ func pushMesh(t *testing.T, home string, st *store.Store, id node.Node, mesh str
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := n.Push(context.Background(), configs)
+	res, err := n.Push(t.Context(), configs)
 	if err != nil {
 		t.Fatalf("push %s: %v", mesh, err)
 	}
@@ -136,13 +141,12 @@ func pullMesh(t *testing.T, home string, st *store.Store, id node.Node, mesh str
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.Pull(context.Background(), 0, pairing.Handler(home, st, id)); err != nil {
+	if _, err := n.Pull(t.Context(), 0, pairing.Handler(home, st, id)); err != nil {
 		t.Fatalf("pull %s: %v", mesh, err)
 	}
 }
 
 func TestTeamMeshEndToEnd(t *testing.T) {
-	ctx := context.Background()
 	claudeCfg := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeCfg)
 	if err := os.MkdirAll(filepath.Join(claudeCfg, "sessions"), 0o700); err != nil {
@@ -176,23 +180,23 @@ func TestTeamMeshEndToEnd(t *testing.T) {
 	)
 
 	workDir := t.TempDir()
-	if _, err := peers.Announce(ctx, ambSt, peers.Options{Session: ambSess1, AgentName: "review", Cwd: workDir, Role: peers.RoleSession}); err != nil {
+	if _, err := peers.Announce(t.Context(), ambSt, peers.Options{Session: ambSess1, AgentName: "review", Cwd: workDir, Role: peers.RoleSession}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peers.Announce(ctx, ambSt, peers.Options{Session: ambSess2, AgentName: "infra", Cwd: workDir, Role: peers.RoleSession}); err != nil {
+	if _, err := peers.Announce(t.Context(), ambSt, peers.Options{Session: ambSess2, AgentName: "infra", Cwd: workDir, Role: peers.RoleSession}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peers.Announce(ctx, aliceSt, peers.Options{Session: aliceSess, AgentName: "main", Cwd: workDir, Role: peers.RoleSession}); err != nil {
+	if _, err := peers.Announce(t.Context(), aliceSt, peers.Options{Session: aliceSess, AgentName: "main", Cwd: workDir, Role: peers.RoleSession}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(claudeCfg, "sessions", fmt.Sprintf("%d.json", os.Getpid())),
 		fmt.Appendf(nil, `{"pid":%d,"sessionId":%q,"cwd":%q,"startedAt":1,"name":"ghost","status":"busy","statusUpdatedAt":1}`, os.Getpid(), ghostSess, workDir), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := aliceSt.Announce(ctx, store.Peer{Session: ghostSess, AgentName: "ghost", Role: peers.RoleSession}); err != nil {
+	if _, err := aliceSt.Announce(t.Context(), store.Peer{Session: ghostSess, AgentName: "ghost", Role: peers.RoleSession}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := aliceSt.Announce(ctx, store.Peer{Session: ghostSess, Agent: "agent-1", AgentName: "worker", Role: peers.RoleAgent}); err != nil {
+	if _, err := aliceSt.Announce(t.Context(), store.Peer{Session: ghostSess, Agent: "agent-1", AgentName: "worker", Role: peers.RoleAgent}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -200,6 +204,12 @@ func TestTeamMeshEndToEnd(t *testing.T) {
 		t.Fatalf("paired node pushed %d records to feed, want 0", res.Pushed)
 	}
 	if res := pushMesh(t, ambHome, ambSt, ambID, "talk"); res.Pushed == 0 {
+		t.Fatal("owner node pushed 0 presence records to talk")
+	}
+	if res := pushMesh(t, aliceHome, aliceSt, aliceID, "feed"); res.Pushed == 0 {
+		t.Fatal("owner node pushed 0 presence records to feed")
+	}
+	if res := pushMesh(t, aliceHome, aliceSt, aliceID, "talk"); res.Pushed == 0 {
 		t.Fatal("owner node pushed 0 presence records to talk")
 	}
 	pullMesh(t, aliceHome, aliceSt, aliceID, "talk")
@@ -220,8 +230,12 @@ func TestTeamMeshEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("digest: %v", err)
 		}
-		if strings.Contains(digestOut, `"presence"`) {
-			t.Fatalf("digest leaked presence: %s", digestOut)
+		var digest inbox.DigestView
+		if err := json.Unmarshal([]byte(digestOut), &digest); err != nil {
+			t.Fatalf("unmarshal digest: %v\n%s", err, digestOut)
+		}
+		if digest.Total != 0 || len(digest.Kinds) != 0 || len(digest.Lanes) != 0 || len(digest.Latest) != 0 || digest.OlderOpen != 0 {
+			t.Fatalf("digest leaked presence: %+v", digest)
 		}
 		if _, err := run(t, "find", "--drive", store.PresenceDrive, "last:presence"); err == nil {
 			t.Fatal("find matched presence record")
@@ -230,7 +244,7 @@ func TestTeamMeshEndToEnd(t *testing.T) {
 		if strings.Contains(inboxText, "presence") {
 			t.Fatalf("inbox leaked presence: %q", inboxText)
 		}
-		recs, err := aliceSt.Query(ctx, store.PeerMail(aliceSess, store.Window{}).Filter())
+		recs, err := aliceSt.Query(t.Context(), store.PeerMail(aliceSess, store.Window{}).Filter())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -346,7 +360,7 @@ func TestTeamMeshEndToEnd(t *testing.T) {
 		}
 
 		pullMesh(t, ambHome, ambSt, ambID, "talk")
-		ambMail, err := ambSt.Query(ctx, store.PeerMail(ambSess1, store.Window{}).Filter())
+		ambMail, err := ambSt.Query(t.Context(), store.PeerMail(ambSess1, store.Window{}).Filter())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +402,7 @@ func TestTeamMeshEndToEnd(t *testing.T) {
 		}
 		pullMesh(t, aliceHome, aliceSt, aliceID, "talk")
 
-		aliceMail, err := aliceSt.Query(ctx, store.PeerMail(aliceSess, store.Window{}).Filter())
+		aliceMail, err := aliceSt.Query(t.Context(), store.PeerMail(aliceSess, store.Window{}).Filter())
 		if err != nil {
 			t.Fatal(err)
 		}

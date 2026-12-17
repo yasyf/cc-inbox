@@ -712,6 +712,9 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 	if err := createIncidentOwnerLock(s.home); err != nil {
 		return false, err
 	}
+	if err := upgradeIncidentProjection(ctx, tx); err != nil {
+		return false, err
+	}
 	installed, err = incidentProjectionInstalled(ctx, tx)
 	if err != nil {
 		return false, err

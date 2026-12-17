@@ -39,10 +39,10 @@ func TestStreamKeepsItsPlaceThroughAFailedRead(t *testing.T) {
 	st.Now = func() time.Time {
 		switch reads.Add(1) {
 		case 1:
-			rename("members", "members_away")
+			rename("mesh_members", "mesh_members_away")
 		case 2:
 			close(restored)
-			rename("members_away", "members")
+			rename("mesh_members_away", "mesh_members")
 		}
 		return clock.Now()
 	}

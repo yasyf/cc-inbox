@@ -3,13 +3,27 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-const incidentRecordColumns = "seq,origin,origin_seq,id,drive,lane,kind,at,text,topic,recipients,re,resolves,refs,fields,expires_at,source,body,also_resolves"
+const incidentRecordColumns = "seq,origin,origin_seq,id,drive,lane,kind,at,text,topic,recipients,re,resolves,refs,fields,expires_at,source,session,body,also_resolves"
+
+const legacyIncidentRecordsSQL = `CREATE TABLE incident_records(
+seq INTEGER PRIMARY KEY,origin TEXT NOT NULL,origin_seq INTEGER NOT NULL,id TEXT NOT NULL,
+drive TEXT NOT NULL,lane TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,text TEXT NOT NULL,
+topic TEXT NOT NULL,recipients TEXT NOT NULL,re INTEGER NOT NULL,resolves INTEGER NOT NULL,
+refs TEXT NOT NULL,fields TEXT NOT NULL,expires_at INTEGER,source TEXT NOT NULL,body TEXT NOT NULL,
+also_resolves TEXT NOT NULL,revision INTEGER NOT NULL,decode_error TEXT NOT NULL DEFAULT '',
+body_path TEXT NOT NULL DEFAULT '',unsupported_path INTEGER NOT NULL DEFAULT 0)`
+
+const legacyIncidentRecordsUpdateSQL = `CREATE TRIGGER incident_records_update AFTER UPDATE OF seq,origin,origin_seq,id,drive,lane,kind,at,text,topic,recipients,re,resolves,refs,fields,expires_at,source,body,also_resolves ON records
+WHEN (OLD.kind='incident' AND EXISTS(SELECT 1 FROM incident_scopes WHERE drive=OLD.drive))
+OR (NEW.kind='incident' AND EXISTS(SELECT 1 FROM incident_scopes WHERE drive=NEW.drive))
+BEGIN ` + incidentDirtyMovedOld + incidentDirtyNew + ` END`
 
 const incidentDirtyNew = `INSERT INTO incident_versions(source_seq,revision) VALUES(NEW.seq,1)
 ON CONFLICT(source_seq) DO UPDATE SET revision=revision+1;
@@ -40,8 +54,8 @@ var incidentObjects = [...]struct {
 seq INTEGER PRIMARY KEY,origin TEXT NOT NULL,origin_seq INTEGER NOT NULL,id TEXT NOT NULL,
 drive TEXT NOT NULL,lane TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,text TEXT NOT NULL,
 topic TEXT NOT NULL,recipients TEXT NOT NULL,re INTEGER NOT NULL,resolves INTEGER NOT NULL,
-refs TEXT NOT NULL,fields TEXT NOT NULL,expires_at INTEGER,source TEXT NOT NULL,body TEXT NOT NULL,
-also_resolves TEXT NOT NULL,revision INTEGER NOT NULL,decode_error TEXT NOT NULL DEFAULT '',
+refs TEXT NOT NULL,fields TEXT NOT NULL,expires_at INTEGER,source TEXT NOT NULL,session TEXT NOT NULL,
+body TEXT NOT NULL,also_resolves TEXT NOT NULL,revision INTEGER NOT NULL,decode_error TEXT NOT NULL DEFAULT '',
 body_path TEXT NOT NULL DEFAULT '',unsupported_path INTEGER NOT NULL DEFAULT 0)`},
 	{"incident_records_drive", `CREATE INDEX incident_records_drive ON incident_records(drive,seq DESC)`},
 	{"incident_records_errors", `CREATE INDEX incident_records_errors ON incident_records(drive,seq) WHERE decode_error!=''`},
@@ -59,7 +73,7 @@ body_path TEXT NOT NULL DEFAULT '',unsupported_path INTEGER NOT NULL DEFAULT 0)`
 	{"incident_records_insert", `CREATE TRIGGER incident_records_insert AFTER INSERT ON records
 WHEN NEW.kind='incident' AND EXISTS(SELECT 1 FROM incident_scopes WHERE drive=NEW.drive)
 BEGIN ` + incidentDirtyNew + ` END`},
-	{"incident_records_update", `CREATE TRIGGER incident_records_update AFTER UPDATE OF seq,origin,origin_seq,id,drive,lane,kind,at,text,topic,recipients,re,resolves,refs,fields,expires_at,source,body,also_resolves ON records
+	{"incident_records_update", `CREATE TRIGGER incident_records_update AFTER UPDATE OF seq,origin,origin_seq,id,drive,lane,kind,at,text,topic,recipients,re,resolves,refs,fields,expires_at,source,session,body,also_resolves ON records
 WHEN (OLD.kind='incident' AND EXISTS(SELECT 1 FROM incident_scopes WHERE drive=OLD.drive))
 OR (NEW.kind='incident' AND EXISTS(SELECT 1 FROM incident_scopes WHERE drive=NEW.drive))
 BEGIN ` + incidentDirtyMovedOld + incidentDirtyNew + ` END`},
@@ -95,6 +109,86 @@ func installIncidentProjection(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, object.sql); err != nil {
 			return fmt.Errorf("install incident projection %s: %w", object.name, err)
 		}
+	}
+	return nil
+}
+
+func incidentObjectSQL(name string) string {
+	for _, object := range incidentObjects {
+		if object.name == name {
+			return object.sql
+		}
+	}
+	panic("unknown incident projection object " + name)
+}
+
+func legacyIncidentProjectionInstalled(ctx context.Context, q querier) (bool, error) {
+	var recordsSQL, triggerSQL string
+	err := q.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE name='incident_records'").Scan(&recordsSQL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read incident projection incident_records: %w", err)
+	}
+	if recordsSQL != legacyIncidentRecordsSQL {
+		return false, nil
+	}
+	err = q.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE name='incident_records_update'").Scan(&triggerSQL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read incident projection incident_records_update: %w", err)
+	}
+	return triggerSQL == legacyIncidentRecordsUpdateSQL, nil
+}
+
+func upgradeIncidentProjection(ctx context.Context, tx *sql.Tx) error {
+	legacy, err := legacyIncidentProjectionInstalled(ctx, tx)
+	if err != nil || !legacy {
+		return err
+	}
+	for _, stmt := range []string{
+		"DROP TRIGGER incident_records_update",
+		"DROP INDEX IF EXISTS incident_records_drive",
+		"DROP INDEX IF EXISTS incident_records_errors",
+		"DROP INDEX IF EXISTS incident_records_unsupported",
+		"DROP INDEX IF EXISTS incident_records_path",
+		"ALTER TABLE incident_records RENAME TO incident_records_legacy",
+		incidentObjectSQL("incident_records"),
+		`INSERT INTO incident_records(` + incidentRecordColumns + `,revision,decode_error,body_path,unsupported_path)
+SELECT r.seq,r.origin,r.origin_seq,r.id,r.drive,r.lane,r.kind,r.at,r.text,r.topic,r.recipients,r.re,r.resolves,r.refs,r.fields,r.expires_at,r.source,COALESCE((SELECT session FROM records WHERE seq=r.seq),''),r.body,r.also_resolves,r.revision,r.decode_error,r.body_path,r.unsupported_path
+FROM incident_records_legacy r`,
+		"DROP TABLE incident_records_legacy",
+		incidentObjectSQL("incident_records_drive"),
+		incidentObjectSQL("incident_records_errors"),
+		incidentObjectSQL("incident_records_unsupported"),
+		incidentObjectSQL("incident_records_path"),
+		incidentObjectSQL("incident_records_update"),
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("upgrade incident projection: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) upgradeIncidentProjection(ctx context.Context) error {
+	legacy, err := legacyIncidentProjectionInstalled(ctx, s.db)
+	if err != nil || !legacy {
+		return err
+	}
+	tx, err := s.rw.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin upgrading incident projection: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := upgradeIncidentProjection(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit incident projection upgrade: %w", err)
 	}
 	return nil
 }
