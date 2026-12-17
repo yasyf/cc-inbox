@@ -257,8 +257,22 @@ func classifyToolError(msg string) string {
 	}
 }
 
+type daemonToolsServer struct {
+	srv *toolserver.Server
+	ln  *toolserver.Listener
+}
+
+func (s *daemonToolsServer) Serve(ctx context.Context) error {
+	defer func() { _ = s.ln.Close() }()
+	return s.srv.Serve(ctx, s.ln)
+}
+
+func (s *daemonToolsServer) CancelCalls() {
+	s.srv.CancelCalls()
+}
+
 func ServeTools(socketPath string) daemon.ToolsStarter {
-	return func(daemonCtx context.Context, st *store.Store, home string, onUpgrade func()) (func(context.Context) error, error) {
+	return func(daemonCtx context.Context, st *store.Store, home string, onUpgrade func()) (daemon.ToolsServer, error) {
 		var (
 			ln  *toolserver.Listener
 			err error
@@ -285,9 +299,6 @@ func ServeTools(socketPath string) daemon.ToolsStarter {
 			BinaryChanged: binaryChanged,
 			OnUpgrade:     onUpgrade,
 		})
-		return func(ctx context.Context) error {
-			defer func() { _ = ln.Close() }()
-			return srv.Serve(ctx, ln)
-		}, nil
+		return &daemonToolsServer{srv: srv, ln: ln}, nil
 	}
 }
