@@ -5,6 +5,7 @@ package harness
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,10 +33,18 @@ type Session struct {
 	Name            string `json:"name"`
 	Status          string `json:"status"`
 	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
+	Harness         string `json:"-"`
+	PIDStartedMs    int64  `json:"-"`
+	DeliverSocket   string `json:"-"`
+	SessionFile     string `json:"-"`
+	HasV1Name       bool   `json:"-"`
 }
 
 // Address is the string SendMessage accepts for this window.
 func (s Session) Address() string {
+	if s.DeliverSocket != "" {
+		return cmp.Or(s.Harness, "agent-core") + ":" + s.DeliverSocket
+	}
 	if s.Socket == "" {
 		return ""
 	}
@@ -47,6 +56,9 @@ func (s Session) Address() string {
 // writes procStart as ANSIC in UTC, or on Linux as the process's start time
 // in kernel ticks.
 func (s Session) Alive(procs Procs) bool {
+	if s.Harness != "" {
+		return pidAliveV1(procs, s.PID, s.PIDStartedMs, s.ProcStart)
+	}
 	if procs.startTicks(s.PID) == s.ProcStart && s.ProcStart != "" {
 		return true
 	}
@@ -171,6 +183,9 @@ func JobFlags(ctx context.Context, pid int) ([]string, error) {
 // Transcript is the path of session's transcript under the config dir's
 // projects.
 func Transcript(ctx context.Context, session string) (string, error) {
+	if s, ok, err := AgentCoreSessionByID(ctx, session); err == nil && ok && s.SessionFilePath() != "" {
+		return s.SessionFilePath(), nil
+	}
 	sessions, err := Dir(ctx)
 	if err != nil {
 		return "", err
@@ -187,6 +202,12 @@ func Transcript(ctx context.Context, session string) (string, error) {
 
 // Running finds the window session runs in, when its process still runs.
 func Running(ctx context.Context, session string) (Session, bool, error) {
+	procs := Procs{}
+	if s, ok, err := AgentCoreSessionByID(ctx, session); err != nil {
+		return Session{}, false, err
+	} else if ok && s.Alive(procs) {
+		return s.Session(), true, nil
+	}
 	dir, err := Dir(ctx)
 	if err != nil {
 		return Session{}, false, err
@@ -196,7 +217,7 @@ func Running(ctx context.Context, session string) (Session, bool, error) {
 		return Session{}, false, err
 	}
 	s, ok := all[session]
-	if !ok || !s.Alive(Procs{}) {
+	if !ok || !s.Alive(procs) {
 		return Session{}, false, nil
 	}
 	return s, true, nil

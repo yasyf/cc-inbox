@@ -3,6 +3,7 @@
 package peers
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -30,7 +31,7 @@ const StaleAfter = 15 * time.Minute
 const OrcaBinDirEnv = "ORCA_CLI_BIN_DIR"
 
 // IdentityEnv names the environment variables an announce copies into the peer's env.
-var IdentityEnv = []string{"ORCA_TERMINAL_HANDLE", OrcaBinDirEnv, "ORCA_LAUNCH_RUN", "CLAUDE_LONG_RUNNING_DRIVE", "CODEX_THREAD_ID"}
+var IdentityEnv = []string{"ORCA_TERMINAL_HANDLE", OrcaBinDirEnv, "ORCA_LAUNCH_RUN", "CLAUDE_LONG_RUNNING_DRIVE", "CODEX_THREAD_ID", "PI_SESSION_ID"}
 
 const (
 	RoleRoot     = "root"
@@ -273,8 +274,34 @@ func resolve(ctx context.Context, st *store.Store, f Filter, lanes []string) ([]
 	if err != nil {
 		return nil, err
 	}
-	now := st.Now()
+	v1Dir, err := harness.AgentCoreDir(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v1Windows, err := harness.AgentCoreSessions(v1Dir)
+	if err != nil {
+		return nil, err
+	}
 	procs := harness.Procs{}
+	for id, ac := range v1Windows {
+		s := ac.Session()
+		if prev, ok := windows[id]; ok {
+			if !s.Alive(procs) && prev.Alive(procs) {
+				continue
+			}
+			if s.Alive(procs) && !prev.Alive(procs) {
+				windows[id] = s
+				continue
+			}
+			s.Socket = cmp.Or(s.Socket, prev.Socket)
+			if !s.HasV1Name {
+				s.Name = cmp.Or(prev.Name, s.Harness)
+			}
+			s.Status, s.StatusUpdatedAt = mergeStatus(s, prev)
+		}
+		windows[id] = s
+	}
+	now := st.Now()
 	capacity := len(rows)
 	if lanes == nil {
 		capacity += len(windows)
@@ -524,4 +551,19 @@ func One(ctx context.Context, st *store.Store, f Filter) (View, error) {
 		}
 	}
 	return View{}, errors.New("ambiguous: " + strings.Join(names, ", "))
+}
+
+func mergeStatus(v1, native harness.Session) (string, int64) {
+	switch {
+	case v1.Status == "" && native.Status == "":
+		return "", max(v1.StatusUpdatedAt, native.StatusUpdatedAt)
+	case v1.Status == "":
+		return native.Status, native.StatusUpdatedAt
+	case native.Status == "":
+		return v1.Status, v1.StatusUpdatedAt
+	case native.StatusUpdatedAt > v1.StatusUpdatedAt:
+		return native.Status, native.StatusUpdatedAt
+	default:
+		return v1.Status, v1.StatusUpdatedAt
+	}
 }

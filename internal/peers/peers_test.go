@@ -3,12 +3,16 @@ package peers_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/process"
+
+	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/render"
 	"github.com/yasyf/cc-inbox/internal/store"
@@ -188,5 +192,141 @@ func TestALineWithNoSightingNeverNamesATime(t *testing.T) {
 	want := "red-tunnel-fix session lane=red-tunnel-fix gone, never seen"
 	if !strings.HasPrefix(got, want) || strings.Contains(got, "last seen") {
 		t.Errorf("Line() = %q, want it to start %q and name no time", got, want)
+	}
+}
+
+func TestResolveMergesV1AndNativeLivenessAndStatus(t *testing.T) {
+	deadCmd := exec.Command("true")
+	if err := deadCmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	deadPID := deadCmd.Process.Pid
+
+	p, err := process.NewProcess(int32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := p.CreateTime()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t1 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(2 * time.Minute)
+
+	tests := []struct {
+		name         string
+		v1PID        int
+		v1Status     string
+		v1UpdatedAt  time.Time
+		nativeStatus string
+		nativeAt     time.Time
+		wantLive     bool
+		wantStatus   string
+		wantStatusAt time.Time
+	}{
+		{
+			name:         "dead v1 does not hide live native claude",
+			v1PID:        deadPID,
+			v1Status:     "idle",
+			v1UpdatedAt:  t2,
+			nativeStatus: "busy",
+			nativeAt:     t1,
+			wantLive:     true,
+			wantStatus:   "busy",
+			wantStatusAt: t1,
+		},
+		{
+			name:         "newer native status beats older v1 snapshot",
+			v1PID:        os.Getpid(),
+			v1Status:     "idle",
+			v1UpdatedAt:  t1,
+			nativeStatus: "busy",
+			nativeAt:     t2,
+			wantLive:     true,
+			wantStatus:   "busy",
+			wantStatusAt: t2,
+		},
+		{
+			name:         "newer v1 status beats older native status",
+			v1PID:        os.Getpid(),
+			v1Status:     "busy",
+			v1UpdatedAt:  t2,
+			nativeStatus: "idle",
+			nativeAt:     t1,
+			wantLive:     true,
+			wantStatus:   "busy",
+			wantStatusAt: t2,
+		},
+		{
+			name:         "empty v1 status takes native status and native timestamp together",
+			v1PID:        os.Getpid(),
+			v1Status:     "",
+			v1UpdatedAt:  t2,
+			nativeStatus: "busy",
+			nativeAt:     t1,
+			wantLive:     true,
+			wantStatus:   "busy",
+			wantStatusAt: t1,
+		},
+		{
+			name:         "empty native status takes v1 status and v1 timestamp together",
+			v1PID:        os.Getpid(),
+			v1Status:     "idle",
+			v1UpdatedAt:  t1,
+			nativeStatus: "",
+			nativeAt:     t2,
+			wantLive:     true,
+			wantStatus:   "idle",
+			wantStatusAt: t1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st, _ := testutil.Store(t)
+			cfg := t.TempDir()
+			v1Dir := t.TempDir()
+			ctx := harness.WithAgentCoreDir(harness.WithConfigDir(context.Background(), cfg), v1Dir)
+			if err := os.MkdirAll(filepath.Join(cfg, "sessions"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			procStart := time.UnixMilli(created).UTC().Format(time.ANSIC)
+			nativeJSON := `{"pid":` + itoa(int64(os.Getpid())) + `,"sessionId":"sess-merge","cwd":"/repo","procStart":"` + procStart + `","messagingSocketPath":"/tmp/cc.sock","name":"claude-live","status":"` + tt.nativeStatus + `","statusUpdatedAt":` + itoa(tt.nativeAt.UnixMilli()) + `}`
+			if err := os.WriteFile(filepath.Join(cfg, "sessions", "live.json"), []byte(nativeJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := harness.WriteAgentCoreSession(ctx, harness.AgentCoreSession{
+				V:            1,
+				ID:           "sess-merge",
+				Harness:      "claude-code",
+				PID:          tt.v1PID,
+				PIDStartedMs: created,
+				Cwd:          "/repo",
+				StartedAt:    t1.Format(time.RFC3339Nano),
+				UpdatedAt:    tt.v1UpdatedAt.Format(time.RFC3339Nano),
+				Status:       tt.v1Status,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			views, err := peers.Resolve(ctx, st, peers.Filter{Session: "sess-merge", All: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(views) != 1 {
+				t.Fatalf("Resolve() len = %d, want 1", len(views))
+			}
+			got := views[0]
+			if got.Live != tt.wantLive {
+				t.Fatalf("Live = %v, want %v", got.Live, tt.wantLive)
+			}
+			if got.Status != tt.wantStatus {
+				t.Fatalf("Status = %q, want %q", got.Status, tt.wantStatus)
+			}
+			if !got.StatusAt.Equal(tt.wantStatusAt) {
+				t.Fatalf("StatusAt = %v, want %v", got.StatusAt, tt.wantStatusAt)
+			}
+		})
 	}
 }

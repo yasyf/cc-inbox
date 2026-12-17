@@ -16,9 +16,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/yasyf/cc-interact/delivery"
+	"github.com/yasyf/cc-interact/procs"
 	"github.com/yasyf/daemonkit"
 
 	"github.com/yasyf/cc-inbox/internal/daemon"
+	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/hook"
 	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/store"
@@ -232,11 +235,16 @@ func newHookCmd() *cobra.Command {
 				}
 				recordCursorLease(cmd.Context(), st, p)
 				window, windowErr := thisWindow(cmd.Context())
+				if windowErr == nil {
+					writeClaudeRegistryEntry(cmd.Context(), p, window)
+				}
 				if err := hook.SessionStart(cmd.Context(), st, p, window, windowErr == nil && channelsOn(cmd.Context(), window.PID), cmd.OutOrStdout()); err != nil {
 					return err
 				}
-				if err := errors.Join(windowErr, ensureNewestDaemon(cmd.Context())); err != nil {
-					slog.Warn("cci session-start delivered its records but could not refresh the daemon", "err", err)
+				if getenv(cmd.Context(), homeEnv) == "" {
+					if err := errors.Join(windowErr, ensureNewestDaemon(cmd.Context())); err != nil {
+						slog.Warn("cci session-start delivered its records but could not refresh the daemon", "err", err)
+					}
 				}
 				return nil
 			}),
@@ -253,6 +261,9 @@ func newHookCmd() *cobra.Command {
 				window, err := thisWindow(cmd.Context())
 				if err != nil && !p.IsCursor() {
 					return err
+				}
+				if err == nil {
+					writeClaudeRegistryEntry(cmd.Context(), p, window)
 				}
 				_, err = peers.Announce(cmd.Context(), st, peers.Options{Session: p.SessionID, Window: window, Cwd: p.Cwd})
 				return err
@@ -346,12 +357,82 @@ func newHookCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				removeClaudeRegistryEntry(cmd.Context(), p)
 				return hook.SessionEnd(cmd.Context(), st, p)
 			}),
 		},
 		newPromptHookCmd(),
 	)
 	return cmd
+}
+
+func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.Window) {
+	w := callerWindow(ctx)
+	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || w.Harness != procs.HarnessClaude || window.PID <= 0 || w.PID != window.PID {
+		return
+	}
+	dir := p.Cwd
+	if dir == "" {
+		dir, _ = getwd(ctx)
+	}
+	if dir == "" {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	startedAt := now
+	if existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID); err == nil && ok && existing.Harness == "claude-code" && existing.PID == window.PID && existing.PIDStartedMs == window.Started && existing.StartedAt != "" {
+		startedAt = existing.StartedAt
+	}
+	var sessionFile *string
+	if p.TranscriptPath != "" {
+		sf := p.TranscriptPath
+		sessionFile = &sf
+	}
+	name := ""
+	if claudeDir, err := harness.Dir(ctx); err == nil {
+		if native, err := harness.Sessions(claudeDir); err == nil {
+			if s, ok := native[p.SessionID]; ok {
+				name = s.Name
+			}
+		}
+	}
+	entry := harness.AgentCoreSession{
+		V:             delivery.ProtocolVersion,
+		ID:            p.SessionID,
+		Harness:       "claude-code",
+		PID:           window.PID,
+		PIDStartedMs:  window.Started,
+		Cwd:           dir,
+		SessionFile:   sessionFile,
+		DeliverSocket: nil,
+		StartedAt:     startedAt,
+		UpdatedAt:     now,
+		Name:          name,
+	}
+	if _, err := harness.WriteAgentCoreSession(ctx, entry); err != nil {
+		slog.Warn("cci: write agent-core session registry", "session", p.SessionID, "err", err)
+	}
+}
+
+func removeClaudeRegistryEntry(ctx context.Context, p hook.Payload) {
+	w := callerWindow(ctx)
+	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || w.Harness != procs.HarnessClaude || w.PID <= 0 {
+		return
+	}
+	window, err := windowOf(w.PID)
+	if err != nil {
+		return
+	}
+	existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID)
+	if err != nil || !ok || existing.Harness != "claude-code" {
+		return
+	}
+	if existing.PID != window.PID || existing.PIDStartedMs != window.Started {
+		return
+	}
+	if err := harness.RemoveAgentCoreSession(ctx, p.SessionID); err != nil {
+		slog.Warn("cci: remove agent-core session registry", "session", p.SessionID, "err", err)
+	}
 }
 
 const (
