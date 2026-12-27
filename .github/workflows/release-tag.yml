@@ -99,5 +99,6 @@ jobs:
         go.sum
         .goreleaser.yaml
         plugin/.claude-plugin/plugin.json
+        plugin/capt-hook
         :(exclude,glob)**/*_test.go
         :(exclude,glob)**/testdata/**

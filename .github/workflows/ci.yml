@@ -402,6 +402,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: astral-sh/setup-uv@v7
       - name: Validate native workflow contracts
         run: |
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12 "$RUNNER_TEMP"
@@ -427,6 +428,10 @@ jobs:
         run: jq -e '[.mcpServers[] | (tostring | contains("CLAUDE_PLUGIN_ROOT}") | not) and (.type == "http" or .env.CLAUDE_PLUGIN_ROOT == "")] | all' plugin/.claude-plugin/plugin.json
       - name: The channel is a server of its own that serves no tools, so no tool call starts it
         run: jq -e '.channels == [{"server":"channel","displayName":"cci"}] and .mcpServers.channel.args[3:] == ["channel","--no-tools"] and .mcpServers.cci == {"type":"http","url":"http://127.0.0.1:7377/mcp","headersHelper":"sh \"$CLAUDE_PLUGIN_ROOT/scripts/tools-headers.sh\"","alwaysLoad":true}' plugin/.claude-plugin/plugin.json
+      - name: capt-hook pack
+        run: uv run --python 3.13 --script plugin/capt-hook/hooks/tests/test_pack.py
+      - name: capt-hook pack inline tests
+        run: uvx capt-hook pack test plugin
 
   provisioning-candidate:
     name: Prepublication Darwin arm64 provisioning candidate
