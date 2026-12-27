@@ -244,7 +244,7 @@ func newHookCmd() *cobra.Command {
 				recordCursorLease(cmd.Context(), st, p)
 				window, windowErr := thisWindow(cmd.Context())
 				if windowErr == nil {
-					writeClaudeRegistryEntry(cmd.Context(), p, window)
+					writeSessionRegistryEntry(cmd.Context(), p, window)
 				}
 				if err := hook.SessionStart(cmd.Context(), st, p, window, windowErr == nil && channelsOn(cmd.Context(), window.PID), cmd.OutOrStdout()); err != nil {
 					return err
@@ -271,7 +271,7 @@ func newHookCmd() *cobra.Command {
 					return err
 				}
 				if err == nil {
-					writeClaudeRegistryEntry(cmd.Context(), p, window)
+					writeSessionRegistryEntry(cmd.Context(), p, window)
 				}
 				_, err = peers.Announce(cmd.Context(), st, peers.Options{Session: p.SessionID, Window: window, Cwd: p.Cwd})
 				return err
@@ -365,7 +365,7 @@ func newHookCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				removeClaudeRegistryEntry(cmd.Context(), p)
+				removeSessionRegistryEntry(cmd.Context(), p)
 				return hook.SessionEnd(cmd.Context(), st, p)
 			}),
 		},
@@ -374,9 +374,49 @@ func newHookCmd() *cobra.Command {
 	return cmd
 }
 
-func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.Window) {
+func sameWindowProcess(existing harness.AgentCoreSession, window store.Window) bool {
+	return existing.PID == window.PID && harness.PIDStartMatches(existing.PIDStartedMs, window.Started)
+}
+
+func sessionHarness(w procs.Window, p hook.Payload, existing harness.AgentCoreSession, hasExisting bool, window store.Window) string {
+	if w.Harness != procs.HarnessNone {
+		return string(w.Harness)
+	}
+	if p.Harness != "" {
+		return p.Harness
+	}
+	if hasExisting && sameWindowProcess(existing, window) {
+		return existing.Harness
+	}
+	return ""
+}
+
+func claudeNativeName(ctx context.Context, sessionID string) string {
+	claudeDir, err := harness.Dir(ctx)
+	if err != nil {
+		return ""
+	}
+	native, err := harness.Sessions(claudeDir)
+	if err != nil {
+		return ""
+	}
+	return native[sessionID].Name
+}
+
+func writeSessionRegistryEntry(ctx context.Context, p hook.Payload, window store.Window) {
+	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || window.PID <= 0 {
+		return
+	}
 	w := callerWindow(ctx)
-	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || w.Harness != procs.HarnessClaude || window.PID <= 0 || w.PID != window.PID {
+	if w.PID > 0 && w.PID != window.PID {
+		return
+	}
+	existing, hasExisting, err := harness.AgentCoreSessionByID(ctx, p.SessionID)
+	if err != nil {
+		hasExisting = false
+	}
+	h := sessionHarness(w, p, existing, hasExisting, window)
+	if h == "" {
 		return
 	}
 	dir := p.Cwd
@@ -387,55 +427,54 @@ func writeClaudeRegistryEntry(ctx context.Context, p hook.Payload, window store.
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	startedAt := now
-	if existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID); err == nil && ok && existing.Harness == "claude-code" && existing.PID == window.PID && existing.PIDStartedMs == window.Started && existing.StartedAt != "" {
-		startedAt = existing.StartedAt
+	sameLive := hasExisting && existing.Harness == h && sameWindowProcess(existing, window)
+	var entry harness.AgentCoreSession
+	if sameLive {
+		entry = existing
 	}
-	var sessionFile *string
+	entry.V = delivery.ProtocolVersion
+	entry.ID = p.SessionID
+	entry.Harness = h
+	entry.PID = window.PID
+	entry.PIDStartedMs = window.Started
+	entry.Cwd = dir
+	if entry.StartedAt == "" {
+		entry.StartedAt = now
+	}
+	entry.UpdatedAt = now
 	if p.TranscriptPath != "" {
 		sf := p.TranscriptPath
-		sessionFile = &sf
+		entry.SessionFile = &sf
 	}
-	name := ""
-	if claudeDir, err := harness.Dir(ctx); err == nil {
-		if native, err := harness.Sessions(claudeDir); err == nil {
-			if s, ok := native[p.SessionID]; ok {
-				name = s.Name
-			}
-		}
-	}
-	entry := harness.AgentCoreSession{
-		V:             delivery.ProtocolVersion,
-		ID:            p.SessionID,
-		Harness:       "claude-code",
-		PID:           window.PID,
-		PIDStartedMs:  window.Started,
-		Cwd:           dir,
-		SessionFile:   sessionFile,
-		DeliverSocket: nil,
-		StartedAt:     startedAt,
-		UpdatedAt:     now,
-		Name:          name,
+	if entry.Name == "" && h == string(procs.HarnessClaude) {
+		entry.Name = claudeNativeName(ctx, p.SessionID)
 	}
 	if _, err := harness.WriteAgentCoreSession(ctx, entry); err != nil {
 		slog.Warn("cci: write agent-core session registry", "session", p.SessionID, "err", err)
 	}
 }
 
-func removeClaudeRegistryEntry(ctx context.Context, p hook.Payload) {
-	w := callerWindow(ctx)
-	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || w.Harness != procs.HarnessClaude || w.PID <= 0 {
+func removeSessionRegistryEntry(ctx context.Context, p hook.Payload) {
+	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() {
 		return
 	}
-	window, err := windowOf(w.PID)
-	if err != nil {
+	window, err := thisWindow(ctx)
+	if err != nil || window.PID <= 0 {
+		return
+	}
+	w := callerWindow(ctx)
+	if w.PID > 0 && w.PID != window.PID {
 		return
 	}
 	existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID)
-	if err != nil || !ok || existing.Harness != "claude-code" {
+	if err != nil || !ok {
 		return
 	}
-	if existing.PID != window.PID || existing.PIDStartedMs != window.Started {
+	h := sessionHarness(w, p, existing, true, window)
+	if h == "" || existing.Harness != h {
+		return
+	}
+	if !sameWindowProcess(existing, window) {
 		return
 	}
 	if err := harness.RemoveAgentCoreSession(ctx, p.SessionID); err != nil {

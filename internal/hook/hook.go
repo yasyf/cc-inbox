@@ -41,6 +41,7 @@ type Payload struct {
 	SessionID       string            `json:"session_id"`
 	ConversationID  string            `json:"conversation_id"`
 	AgentID         string            `json:"agent_id"`
+	Harness         string            `json:"harness,omitempty"`
 	TranscriptPath  string            `json:"transcript_path"`
 	Cwd             string            `json:"cwd"`
 	WorkspaceRoots  []string          `json:"workspace_roots"`

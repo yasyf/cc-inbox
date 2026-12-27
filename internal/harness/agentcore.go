@@ -120,6 +120,16 @@ func (s AgentCoreSession) Session() Session {
 	}
 }
 
+const pidStartToleranceMs int64 = 2000
+
+func PIDStartMatches(recordedMs, actualMs int64) bool {
+	if recordedMs <= 0 || actualMs <= 0 {
+		return false
+	}
+	diff := actualMs - recordedMs
+	return diff >= -pidStartToleranceMs && diff <= pidStartToleranceMs
+}
+
 func pidAliveV1(procs Procs, pid int, pidStartedMs int64, startedAt string) bool {
 	if pid <= 0 {
 		return false
@@ -132,14 +142,13 @@ func pidAliveV1(procs Procs, pid int, pidStartedMs int64, startedAt string) bool
 		return false
 	}
 	if pidStartedMs > 0 {
-		diff := created - pidStartedMs
-		return diff >= -2000 && diff <= 2000
+		return PIDStartMatches(pidStartedMs, created)
 	}
 	started, err := time.Parse(time.RFC3339Nano, startedAt)
 	if err != nil {
 		return false
 	}
-	return created <= started.UnixMilli()+2000
+	return created <= started.UnixMilli()+pidStartToleranceMs
 }
 
 func AgentCoreSessions(dir string) (map[string]AgentCoreSession, error) {

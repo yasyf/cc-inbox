@@ -7,6 +7,13 @@
     "email": "yasyf@poetic.com"
   },
   "homepage": "https://github.com/yasyf/cc-inbox",
+  "dependencies": [
+    {
+      "name": "captain-hook",
+      "marketplace": "captain-hook",
+      "version": ">=12.122.24"
+    }
+  ],
   "mcpServers": {
     "cci": {
       "type": "http",
