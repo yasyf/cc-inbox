@@ -615,3 +615,193 @@ func TestClaudeStartupDoesNotOverrideFreshNativeStatus(t *testing.T) {
 		t.Fatalf("cc-status-1 missing from who --json: %s", whoOut)
 	}
 }
+
+func TestPiHooksWritePreserveAndRemoveRegistry(t *testing.T) {
+	t.Run("plain pi session writes and removes pi harness entry", func(t *testing.T) {
+		clientPID, piPID := spawnMockWindow(t, `(exec -a pi bash -c 'bash -c "echo \$\$ \$PPID; exec sleep 60" & wait' pi --mode rpc) & wait`)
+		home := t.TempDir()
+		configDir := t.TempDir()
+		agentCoreDir := t.TempDir()
+		cwd := t.TempDir()
+		st, err := store.Open(context.Background(), home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+
+		ctxBase := harness.WithAgentCoreDir(harness.WithConfigDir(context.Background(), configDir), agentCoreDir)
+		run := func(stdin string, args ...string) (string, error) {
+			var out bytes.Buffer
+			cmd := NewRootCmd() //nolint:contextcheck // the tree takes ctx from ExecuteContext, which contextcheck cannot follow.
+			cmd.SetIn(strings.NewReader(stdin))
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(args)
+			ctx := context.WithValue(ctxBase, invocationKey{}, &invocation{
+				pid: clientPID,
+				cwd: cwd,
+				env: map[string]string{
+					"CCI_HOME":                home,
+					"CLAUDE_CONFIG_DIR":       configDir,
+					"AGENT_CORE_SESSIONS_DIR": agentCoreDir,
+					"PI_SESSION_ID":           "pi-plain-1",
+				},
+				st: st,
+			})
+			err := cmd.ExecuteContext(ctx)
+			return out.String(), err
+		}
+
+		sessionFile := filepath.Join(cwd, "pi-plain-1.jsonl")
+		startPayload, err := json.Marshal(map[string]any{
+			"session_id":      "pi-plain-1",
+			"cwd":             cwd,
+			"transcript_path": sessionFile,
+			"hook_event_name": "SessionStart",
+			"source":          "startup",
+			"harness":         "pi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(string(startPayload), "hook", "session-start"); err != nil {
+			t.Fatalf("hook session-start: %v (%s)", err, out)
+		}
+
+		entry, ok, err := harness.AgentCoreSessionByID(ctxBase, "pi-plain-1")
+		if err != nil || !ok {
+			t.Fatalf("pi registry entry missing: ok=%v err=%v", ok, err)
+		}
+		if entry.V != 1 || entry.Harness != "pi" || entry.PID != piPID || entry.DeliverSocket != nil || entry.SessionFile == nil || *entry.SessionFile != sessionFile {
+			t.Fatalf("unexpected pi registry entry: %+v", entry)
+		}
+
+		whoOut, err := run("", "who", "--json")
+		if err != nil {
+			t.Fatalf("cci who --json: %v (%s)", err, whoOut)
+		}
+		if !strings.Contains(whoOut, "pi-plain-1") {
+			t.Fatalf("cci who --json missing pi session: %s", whoOut)
+		}
+
+		endPayload, err := json.Marshal(map[string]any{
+			"session_id":      "pi-plain-1",
+			"cwd":             cwd,
+			"hook_event_name": "SessionEnd",
+			"harness":         "pi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(string(endPayload), "hook", "session-end"); err != nil {
+			t.Fatalf("hook session-end: %v (%s)", err, out)
+		}
+		if _, ok, err := harness.AgentCoreSessionByID(ctxBase, "pi-plain-1"); err != nil || ok {
+			t.Fatalf("pi registry entry survived session-end: ok=%v err=%v", ok, err)
+		}
+	})
+
+	t.Run("pi session preserves existing delivery socket and metadata across hooks", func(t *testing.T) {
+		clientPID, piPID := spawnMockWindow(t, `(exec -a pi bash -c 'bash -c "echo \$\$ \$PPID; exec sleep 60" & wait' pi --mode rpc) & wait`)
+		piWin, err := windowOf(piPID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := t.TempDir()
+		configDir := t.TempDir()
+		agentCoreDir := t.TempDir()
+		cwd := t.TempDir()
+		st, err := store.Open(context.Background(), home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+
+		ctxBase := harness.WithAgentCoreDir(harness.WithConfigDir(context.Background(), configDir), agentCoreDir)
+		deliverSock := "/tmp/pi-live-1.sock"
+		rpcSock := "/tmp/pi-live-1.rpc.sock"
+		startedAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+		if _, err := harness.WriteAgentCoreSession(ctxBase, harness.AgentCoreSession{
+			V:              1,
+			ID:             "pi-live-1",
+			Harness:        "pi",
+			PID:            piWin.PID,
+			PIDStartedMs:   piWin.Started,
+			Cwd:            cwd,
+			DeliverSocket:  &deliverSock,
+			RPCSocket:      &rpcSock,
+			StartedAt:      startedAt,
+			HarnessVersion: "0.9.0",
+			Name:           "pi",
+			Status:         "idle",
+			Meta:           map[string]any{"surface": "rpc"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		runAs := func(invPID int, stdin string, args ...string) (string, error) {
+			var out bytes.Buffer
+			cmd := NewRootCmd() //nolint:contextcheck // the tree takes ctx from ExecuteContext, which contextcheck cannot follow.
+			cmd.SetIn(strings.NewReader(stdin))
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(args)
+			ctx := context.WithValue(ctxBase, invocationKey{}, &invocation{
+				pid: invPID,
+				cwd: cwd,
+				env: map[string]string{
+					"CCI_HOME":                home,
+					"CLAUDE_CONFIG_DIR":       configDir,
+					"AGENT_CORE_SESSIONS_DIR": agentCoreDir,
+					"PI_SESSION_ID":           "pi-live-1",
+				},
+				st: st,
+			})
+			err := cmd.ExecuteContext(ctx)
+			return out.String(), err
+		}
+
+		sessionFile := filepath.Join(cwd, "pi-live-1.jsonl")
+		startPayload, err := json.Marshal(map[string]any{
+			"session_id":      "pi-live-1",
+			"cwd":             cwd,
+			"transcript_path": sessionFile,
+			"hook_event_name": "SessionStart",
+			"source":          "startup",
+			"harness":         "pi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runAs(clientPID, string(startPayload), "hook", "session-start"); err != nil {
+			t.Fatalf("hook session-start: %v (%s)", err, out)
+		}
+		if out, err := runAs(1, string(startPayload), "hook", "announce"); err != nil {
+			t.Fatalf("hook announce from warm worker: %v (%s)", err, out)
+		}
+
+		entry, ok, err := harness.AgentCoreSessionByID(ctxBase, "pi-live-1")
+		if err != nil || !ok {
+			t.Fatalf("pi registry entry missing after hooks: ok=%v err=%v", ok, err)
+		}
+		if entry.Harness != "pi" || entry.PID != piWin.PID || entry.StartedAt != startedAt || entry.DeliverSocketPath() != deliverSock || entry.RPCSocket == nil || *entry.RPCSocket != rpcSock || entry.Status != "idle" || entry.Name != "pi" || entry.HarnessVersion != "0.9.0" || entry.Meta["surface"] != "rpc" || entry.SessionFilePath() != sessionFile {
+			t.Fatalf("pi registry entry fields were clobbered: %+v", entry)
+		}
+
+		endPayload, err := json.Marshal(map[string]any{
+			"session_id":      "pi-live-1",
+			"cwd":             cwd,
+			"hook_event_name": "SessionEnd",
+			"harness":         "pi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runAs(1, string(endPayload), "hook", "session-end"); err != nil {
+			t.Fatalf("hook session-end from warm worker: %v (%s)", err, out)
+		}
+		if _, ok, err := harness.AgentCoreSessionByID(ctxBase, "pi-live-1"); err != nil || ok {
+			t.Fatalf("pi registry entry survived warm-worker session-end: ok=%v err=%v", ok, err)
+		}
+	})
+}
