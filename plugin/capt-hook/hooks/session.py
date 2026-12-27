@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from captain_hook import (
     Event,
-    Harness,
     HookResult,
     PostToolUseEvent,
     PostToolUseFailureEvent,
@@ -16,10 +15,10 @@ from captain_hook import (
 
 from . import common
 
-NATIVE_HARNESS = Harness("claude", "cursor")
+PI_PROVIDER = common.PiProvider()
 
 
-@on(Event.SessionStart, skip_if=[NATIVE_HARNESS], skip_planning_agents=False)
+@on(Event.SessionStart, only_if=[PI_PROVIDER], skip_planning_agents=False)
 def cci_session_start(evt: SessionStartEvent) -> HookResult | None:
     out = common.call_cci(evt, "session-start", "SessionStart", timeout=15)
     if not evt.is_subagent:
@@ -29,12 +28,12 @@ def cci_session_start(evt: SessionStartEvent) -> HookResult | None:
     return None
 
 
-@on(Event.UserPromptSubmit, skip_if=[NATIVE_HARNESS], skip_planning_agents=False)
+@on(Event.UserPromptSubmit, only_if=[PI_PROVIDER], skip_planning_agents=False)
 def cci_prompt(evt: UserPromptSubmitEvent) -> None:
     common.call_cci(evt, "prompt", "UserPromptSubmit", timeout=10)
 
 
-@on(Event.PostToolUse | Event.PostToolUseFailure, skip_if=[NATIVE_HARNESS], skip_planning_agents=False)
+@on(Event.PostToolUse | Event.PostToolUseFailure, only_if=[PI_PROVIDER], skip_planning_agents=False)
 def cci_post_tool_use(evt: PostToolUseEvent | PostToolUseFailureEvent) -> HookResult | None:
     event_name = "PostToolUseFailure" if evt.event is Event.PostToolUseFailure else "PostToolUse"
     out = common.call_cci(evt, "post-tool-use", event_name, timeout=10)
@@ -43,7 +42,7 @@ def cci_post_tool_use(evt: PostToolUseEvent | PostToolUseFailureEvent) -> HookRe
     return None
 
 
-@on(Event.Stop, skip_if=[NATIVE_HARNESS], skip_planning_agents=False)
+@on(Event.Stop, only_if=[PI_PROVIDER], skip_planning_agents=False)
 def cci_stop(evt: StopEvent) -> HookResult | None:
     outcome = evt._raw.get("outcome")
     if outcome == "aborted":
@@ -58,7 +57,7 @@ def cci_stop(evt: StopEvent) -> HookResult | None:
     return None
 
 
-@on(Event.SubagentStop, skip_if=[NATIVE_HARNESS], skip_planning_agents=False)
+@on(Event.SubagentStop, only_if=[PI_PROVIDER], skip_planning_agents=False)
 def cci_subagent_stop(evt: SubagentStopEvent) -> HookResult | None:
     out = common.call_cci(evt, "subagent-stop", "SubagentStop", timeout=10)
     if reason := common.parse_block_reason(out):
@@ -66,6 +65,6 @@ def cci_subagent_stop(evt: SubagentStopEvent) -> HookResult | None:
     return None
 
 
-@on(Event.SessionEnd, skip_if=[NATIVE_HARNESS], skip_planning_agents=False)
+@on(Event.SessionEnd, only_if=[PI_PROVIDER], skip_planning_agents=False)
 def cci_session_end(evt: SessionEndEvent) -> None:
     common.call_cci(evt, "session-end", "SessionEnd", timeout=5)

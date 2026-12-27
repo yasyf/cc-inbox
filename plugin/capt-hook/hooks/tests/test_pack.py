@@ -47,8 +47,10 @@ class PackTest(unittest.TestCase):
         self.common.BIN = self.original_bin
         self.tmp.cleanup()
 
-    def request_env(self, provider: str = "pi", **extra: str) -> AbstractContextManager[reqenv.RequestOverrides]:
-        env = {"CAPT_HOOK_PROVIDER": provider, **extra}
+    def request_env(self, provider: str | None = "pi", **extra: str) -> AbstractContextManager[reqenv.RequestOverrides]:
+        env = dict(extra)
+        if provider is not None:
+            env["CAPT_HOOK_PROVIDER"] = provider
         return reqenv.use_request(
             reqenv.RequestOverrides(
                 env=env,
@@ -115,16 +117,26 @@ class PackTest(unittest.TestCase):
         }
         self.assertEqual(actual, expected)
 
-    def test_harness_gate_skips_claude_and_cursor_and_fires_on_pi_and_codex(self) -> None:
+    def test_provider_gate_requires_explicit_pi_provider(self) -> None:
         evt = mock_event(Event.SessionStart)
-        for provider, expected in (
-            ("claude", False),
-            ("cursor", False),
-            ("cursor_cloud", False),
-            ("pi", True),
-            ("codex", True),
-        ):
-            with self.subTest(provider=provider), self.request_env(provider):
+        cases: tuple[tuple[str, str | None, dict[str, str], bool], ...] = (
+            ("explicit-pi", "pi", {}, True),
+            ("explicit-claude", "claude", {}, False),
+            ("explicit-cursor", "cursor", {}, False),
+            ("explicit-cursor-cloud", "cursor_cloud", {}, False),
+            ("explicit-codex", "codex", {}, False),
+            ("empty-provider", "", {}, False),
+            ("unset-provider", None, {}, False),
+            (
+                "claude-under-pi-shell",
+                None,
+                {"PI_SESSION_ID": "pi-outer", "CLAUDE_CODE_SESSION_ID": "cc-inner"},
+                False,
+            ),
+            ("pi-env-without-explicit-provider", None, {"PI_CODING_AGENT": "1", "AI_AGENT": "pi"}, False),
+        )
+        for label, provider, extra, expected in cases:
+            with self.subTest(case=label), self.request_env(provider, **extra):
                 for hook in app._state.hooks:
                     self.assertEqual(matches_conditions(hook.spec, evt), expected, hook.name)
 

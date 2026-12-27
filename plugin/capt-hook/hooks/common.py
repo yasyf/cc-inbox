@@ -5,15 +5,18 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from captain_hook import BaseHookEvent
-from captain_hook.harness.registry import current_provider
-from captain_hook.protocol.v1 import PROVIDER_TO_HARNESS
+from captain_hook import BaseHookEvent, CustomCondition
 from captain_hook.util import reqenv
 
 __capt_hook_skip__ = True
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 BIN = PLUGIN_ROOT / "bin" / "cci"
+
+
+class PiProvider(CustomCondition):
+    def check(self, evt: BaseHookEvent) -> bool:
+        return reqenv.getenv("CAPT_HOOK_PROVIDER") == "pi"
 
 
 def resolve_binary() -> str | None:
@@ -33,8 +36,7 @@ def build_payload(
 ) -> dict[str, Any]:
     payload: dict[str, Any] = dict(evt._raw)
     payload["hook_event_name"] = event_name
-    if harness := PROVIDER_TO_HARNESS.get(current_provider()):
-        payload["harness"] = harness
+    payload["harness"] = "pi"
     if evt.is_subagent:
         parent_session = reqenv.getenv("PI_PARENT_SESSION_ID")
         if isinstance(parent_session, str) and parent_session:
