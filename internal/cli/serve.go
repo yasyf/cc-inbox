@@ -374,6 +374,10 @@ func newHookCmd() *cobra.Command {
 	return cmd
 }
 
+func sameWindowProcess(existing harness.AgentCoreSession, window store.Window) bool {
+	return existing.PID == window.PID && harness.PIDStartMatches(existing.PIDStartedMs, window.Started)
+}
+
 func sessionHarness(w procs.Window, p hook.Payload, existing harness.AgentCoreSession, hasExisting bool, window store.Window) string {
 	if w.Harness != procs.HarnessNone {
 		return string(w.Harness)
@@ -381,7 +385,7 @@ func sessionHarness(w procs.Window, p hook.Payload, existing harness.AgentCoreSe
 	if p.Harness != "" {
 		return p.Harness
 	}
-	if hasExisting && existing.PID == window.PID && existing.PIDStartedMs == window.Started {
+	if hasExisting && sameWindowProcess(existing, window) {
 		return existing.Harness
 	}
 	return ""
@@ -423,7 +427,7 @@ func writeSessionRegistryEntry(ctx context.Context, p hook.Payload, window store
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	sameLive := hasExisting && existing.Harness == h && existing.PID == window.PID && existing.PIDStartedMs == window.Started
+	sameLive := hasExisting && existing.Harness == h && sameWindowProcess(existing, window)
 	var entry harness.AgentCoreSession
 	if sameLive {
 		entry = existing
@@ -470,7 +474,7 @@ func removeSessionRegistryEntry(ctx context.Context, p hook.Payload) {
 	if h == "" || existing.Harness != h {
 		return
 	}
-	if existing.PID != window.PID || existing.PIDStartedMs != window.Started {
+	if !sameWindowProcess(existing, window) {
 		return
 	}
 	if err := harness.RemoveAgentCoreSession(ctx, p.SessionID); err != nil {

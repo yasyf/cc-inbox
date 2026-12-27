@@ -726,7 +726,7 @@ func TestPiHooksWritePreserveAndRemoveRegistry(t *testing.T) {
 			ID:             "pi-live-1",
 			Harness:        "pi",
 			PID:            piWin.PID,
-			PIDStartedMs:   piWin.Started,
+			PIDStartedMs:   piWin.Started + 350,
 			Cwd:            cwd,
 			DeliverSocket:  &deliverSock,
 			RPCSocket:      &rpcSock,
@@ -786,6 +786,11 @@ func TestPiHooksWritePreserveAndRemoveRegistry(t *testing.T) {
 		}
 		if entry.Harness != "pi" || entry.PID != piWin.PID || entry.StartedAt != startedAt || entry.DeliverSocketPath() != deliverSock || entry.RPCSocket == nil || *entry.RPCSocket != rpcSock || entry.Status != "idle" || entry.Name != "pi" || entry.HarnessVersion != "0.9.0" || entry.Meta["surface"] != "rpc" || entry.SessionFilePath() != sessionFile {
 			t.Fatalf("pi registry entry fields were clobbered: %+v", entry)
+		}
+
+		entry.PIDStartedMs = piWin.Started - 350
+		if _, err := harness.WriteAgentCoreSession(ctxBase, entry); err != nil {
+			t.Fatal(err)
 		}
 
 		endPayload, err := json.Marshal(map[string]any{
