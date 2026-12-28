@@ -172,11 +172,15 @@ func (r *Runtime) Start(c daemonkit.Ctx) (daemonkit.Product, error) {
 	handler.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	handler.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	handler.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	home, err := filepath.Abs(r.home)
+	if err != nil {
+		return nil, errors.Join(err, reads.Close(), st.Close())
+	}
 	feed := server.New(st, time.Second)
 	st.FollowThrough(feed)
 	handler.Handle("/", feed.Handler())
 	p := &Product{
-		home:   r.home,
+		home:   home,
 		st:     st,
 		reads:  reads,
 		http:   &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second},
