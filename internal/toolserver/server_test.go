@@ -996,8 +996,8 @@ func TestFatalProtocolErrorsCancelAndCloseBeforeJoiningCalls(t *testing.T) {
 				if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 					t.Fatal(err)
 				}
-				chunk := strings.Repeat("a", 1024*1024)
-				for range 33 {
+				chunk := strings.Repeat("a", 64*1024)
+				for range 3 {
 					if _, err := io.WriteString(conn, chunk); err != nil {
 						return
 					}
@@ -1023,9 +1023,10 @@ func TestFatalProtocolErrorsCancelAndCloseBeforeJoiningCalls(t *testing.T) {
 			}
 
 			sockPath, _, _, _ := startTestServer(t, toolserver.Config{
-				Name:    "cci",
-				Version: "1.0.0",
-				Catalog: cat,
+				Name:          "cci",
+				Version:       "1.0.0",
+				Catalog:       cat,
+				MaxFrameBytes: 128 * 1024,
 			})
 			conn, reader := dialTestClient(t, sockPath)
 			sendJSON(t, conn, map[string]any{
@@ -1216,19 +1217,28 @@ func (l *singleConnListener) Addr() net.Addr {
 
 func TestResultEncodingAndTransportFailures(t *testing.T) {
 	t.Run("oversized_and_unencodable", func(t *testing.T) {
+		hugeText := strings.Repeat("x", toolserver.DefaultToolFrameBytes+1)
+		handled := make(chan string, 1)
 		cat := &stubCatalog{
 			ns: toolserver.ToolNamespace{Name: "cci"},
 			tools: []toolserver.ToolDescriptor{
 				{Name: "huge", Description: "oversized", InputSchema: map[string]any{"type": "object"}},
+				{Name: "huge-image", Description: "oversized image", InputSchema: map[string]any{"type": "object"}},
 				{Name: "nan", Description: "unencodable", InputSchema: map[string]any{"type": "object"}},
 				{Name: "ok", Description: "small", InputSchema: map[string]any{"type": "object"}},
 			},
 			handler: func(_ context.Context, name string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+				defer func() { handled <- name }()
 				switch name {
 				case "huge":
 					return toolserver.CallOutcome{
 						IsError: false,
-						Content: []toolserver.ContentBlock{{Type: "text", Text: strings.Repeat("x", toolserver.DefaultToolFrameBytes+1)}},
+						Content: []toolserver.ContentBlock{{Type: "text", Text: hugeText}},
+					}
+				case "huge-image":
+					return toolserver.CallOutcome{
+						IsError: false,
+						Content: []toolserver.ContentBlock{{Type: "image", Data: hugeText, MIMEType: "image/png"}},
 					}
 				case "nan":
 					return toolserver.CallOutcome{
@@ -1239,7 +1249,10 @@ func TestResultEncodingAndTransportFailures(t *testing.T) {
 				default:
 					return toolserver.CallOutcome{
 						IsError: false,
-						Content: []toolserver.ContentBlock{{Type: "text", Text: "ok"}},
+						Content: []toolserver.ContentBlock{
+							{Type: "text", Text: "ok"},
+							{Type: "image", Data: "YWJj", MIMEType: "image/png"},
+						},
 					}
 				}
 			},
@@ -1252,46 +1265,150 @@ func TestResultEncodingAndTransportFailures(t *testing.T) {
 		})
 		conn, reader := dialTestClient(t, sockPath)
 
-		sendJSON(t, conn, map[string]any{
-			"v":         1,
-			"type":      "tools.call",
-			"id":        "tc-huge",
-			"name":      "huge",
-			"arguments": map[string]any{},
-			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
-		})
-		hugeRes := readFrameMap(t, reader, conn)
-		assertValidProtocolFrame(t, hugeRes)
+		callAndWait := func(id, name string) map[string]any {
+			t.Helper()
+			sendJSON(t, conn, map[string]any{
+				"v":         1,
+				"type":      "tools.call",
+				"id":        id,
+				"name":      name,
+				"arguments": map[string]any{},
+				"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
+			})
+			if got := <-handled; got != name {
+				t.Fatalf("handled tool = %q, want %q", got, name)
+			}
+			res := readFrameMap(t, reader, conn)
+			assertValidProtocolFrame(t, res)
+			return res
+		}
+
+		hugeRes := callAndWait("tc-huge", "huge")
 		if hugeRes["type"] != "error" || hugeRes["id"] != "tc-huge" || hugeRes["code"] != "frame_too_large" {
 			t.Fatalf("oversized result reply = %v, want frame_too_large error", hugeRes)
 		}
 
-		sendJSON(t, conn, map[string]any{
-			"v":         1,
-			"type":      "tools.call",
-			"id":        "tc-nan",
-			"name":      "nan",
-			"arguments": map[string]any{},
-			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
-		})
-		nanRes := readFrameMap(t, reader, conn)
-		assertValidProtocolFrame(t, nanRes)
+		hugeImgRes := callAndWait("tc-huge-image", "huge-image")
+		if hugeImgRes["type"] != "error" || hugeImgRes["id"] != "tc-huge-image" || hugeImgRes["code"] != "frame_too_large" {
+			t.Fatalf("oversized image result reply = %v, want frame_too_large error", hugeImgRes)
+		}
+
+		nanRes := callAndWait("tc-nan", "nan")
 		if nanRes["type"] != "error" || nanRes["id"] != "tc-nan" || nanRes["code"] != "internal_error" {
 			t.Fatalf("unencodable result reply = %v, want internal_error error", nanRes)
 		}
 
-		sendJSON(t, conn, map[string]any{
-			"v":         1,
-			"type":      "tools.call",
-			"id":        "tc-ok",
-			"name":      "ok",
-			"arguments": map[string]any{},
-			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
-		})
-		okRes := readFrameMap(t, reader, conn)
-		assertValidProtocolFrame(t, okRes)
+		okRes := callAndWait("tc-ok", "ok")
 		if okRes["type"] != "tools.result" || okRes["id"] != "tc-ok" || okRes["is_error"] != false {
 			t.Fatalf("follow-up call after encoding errors = %v, want success", okRes)
+		}
+	})
+
+	t.Run("custom_max_frame_bytes", func(t *testing.T) {
+		const maxBytes = 4096
+		hugeProgress := strings.Repeat("p", toolserver.DefaultProgressFrameBytes+1)
+		boundaryText := strings.Repeat("x", maxBytes-40)
+		bigStructured := strings.Repeat("s", maxBytes)
+		handled := make(chan string, 1)
+		cat := &stubCatalog{
+			ns: toolserver.ToolNamespace{Name: "cci"},
+			tools: []toolserver.ToolDescriptor{
+				{Name: "boundary", Description: "exceeds after marshal", InputSchema: map[string]any{"type": "object"}},
+				{Name: "structured", Description: "oversized structured", InputSchema: map[string]any{"type": "object"}},
+				{Name: "oversized-progress", Description: "drops oversized progress", InputSchema: map[string]any{"type": "object"}},
+				{Name: "ok", Description: "small", InputSchema: map[string]any{"type": "object"}},
+			},
+			handler: func(_ context.Context, name string, _ json.RawMessage, _ toolserver.ToolCallContext, progress func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+				defer func() { handled <- name }()
+				switch name {
+				case "boundary":
+					return toolserver.CallOutcome{
+						IsError: false,
+						Content: []toolserver.ContentBlock{{Type: "text", Text: boundaryText}},
+					}
+				case "structured":
+					return toolserver.CallOutcome{
+						IsError:           false,
+						Content:           []toolserver.ContentBlock{{Type: "text", Text: "ok"}},
+						StructuredContent: map[string]any{"big": bigStructured},
+					}
+				case "oversized-progress":
+					progress(toolserver.ProgressUpdate{
+						Message: "dropped",
+						Content: []toolserver.ContentBlock{{Type: "text", Text: hugeProgress}},
+					})
+					return toolserver.CallOutcome{
+						IsError: false,
+						Content: []toolserver.ContentBlock{{Type: "text", Text: "after-progress"}},
+					}
+				default:
+					return toolserver.CallOutcome{
+						IsError: false,
+						Content: []toolserver.ContentBlock{{Type: "text", Text: "ok"}},
+					}
+				}
+			},
+		}
+
+		sockPath, _, _, _ := startTestServer(t, toolserver.Config{
+			Name:          "cci",
+			Version:       "1.0.0",
+			Catalog:       cat,
+			MaxFrameBytes: maxBytes,
+		})
+		conn, reader := dialTestClient(t, sockPath)
+
+		sendJSON(t, conn, map[string]any{
+			"v":      1,
+			"type":   "hello",
+			"id":     "h-max",
+			"min_v":  1,
+			"max_v":  1,
+			"client": map[string]any{"name": "pi", "version": "0.1.0", "pid": os.Getpid()},
+		})
+		helloRes := readFrameMap(t, reader, conn)
+		assertValidProtocolFrame(t, helloRes)
+		limits, _ := helloRes["limits"].(map[string]any)
+		if limits["max_frame_bytes"] != float64(maxBytes) {
+			t.Fatalf("hello.ok max_frame_bytes = %v, want %d", limits["max_frame_bytes"], maxBytes)
+		}
+
+		callAndWait := func(id, name string) map[string]any {
+			t.Helper()
+			sendJSON(t, conn, map[string]any{
+				"v":         1,
+				"type":      "tools.call",
+				"id":        id,
+				"name":      name,
+				"arguments": map[string]any{},
+				"context":   map[string]any{"harness": "pi", "session_id": "s-max", "cwd": "/repo"},
+			})
+			if got := <-handled; got != name {
+				t.Fatalf("handled tool = %q, want %q", got, name)
+			}
+			res := readFrameMap(t, reader, conn)
+			assertValidProtocolFrame(t, res)
+			return res
+		}
+
+		boundaryRes := callAndWait("tc-boundary", "boundary")
+		if boundaryRes["type"] != "error" || boundaryRes["id"] != "tc-boundary" || boundaryRes["code"] != "frame_too_large" {
+			t.Fatalf("boundary result reply = %v, want frame_too_large error", boundaryRes)
+		}
+
+		structuredRes := callAndWait("tc-structured", "structured")
+		if structuredRes["type"] != "error" || structuredRes["id"] != "tc-structured" || structuredRes["code"] != "frame_too_large" {
+			t.Fatalf("oversized structured reply = %v, want frame_too_large error", structuredRes)
+		}
+
+		progressRes := callAndWait("tc-progress", "oversized-progress")
+		if progressRes["type"] != "tools.result" || progressRes["id"] != "tc-progress" || progressRes["is_error"] != false {
+			t.Fatalf("oversized progress result reply = %v, want tools.result", progressRes)
+		}
+
+		okRes := callAndWait("tc-ok", "ok")
+		if okRes["type"] != "tools.result" || okRes["id"] != "tc-ok" || okRes["is_error"] != false {
+			t.Fatalf("follow-up call = %v, want success", okRes)
 		}
 	})
 

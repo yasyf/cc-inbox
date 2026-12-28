@@ -23,6 +23,7 @@ type Config struct {
 	Version          string
 	Instructions     string
 	Catalog          Catalog
+	MaxFrameBytes    int
 	DefaultTimeout   time.Duration
 	WriteTimeout     time.Duration
 	BroadcastTimeout time.Duration
@@ -38,6 +39,7 @@ type Server struct {
 	instructions     string
 	catalog          Catalog
 	startedAt        time.Time
+	maxFrameBytes    int
 	defaultTimeout   time.Duration
 	writeTimeout     time.Duration
 	broadcastTimeout time.Duration
@@ -77,6 +79,7 @@ func New(cfg Config) *Server {
 		instructions:     cfg.Instructions,
 		catalog:          cfg.Catalog,
 		startedAt:        time.Now(),
+		maxFrameBytes:    cmp.Or(cfg.MaxFrameBytes, DefaultToolFrameBytes),
 		defaultTimeout:   cmp.Or(cfg.DefaultTimeout, DefaultTimeout),
 		writeTimeout:     cmp.Or(cfg.WriteTimeout, DefaultWriteTimeout),
 		broadcastTimeout: cmp.Or(cfg.BroadcastTimeout, DefaultBroadcastTimeout),
@@ -292,7 +295,7 @@ func (s *Server) serveConn(cc *clientConn) {
 	defer cc.callsWG.Wait()
 	reader := bufio.NewReaderSize(cc.netConn, 64*1024)
 	for {
-		line, err := readLine(reader, DefaultToolFrameBytes)
+		line, err := readLine(reader, s.maxFrameBytes)
 		if err != nil {
 			if errors.Is(err, errFrameTooLarge) {
 				_ = s.sendError(cc, "", "frame_too_large", err.Error(), nil, nil)
@@ -384,7 +387,7 @@ func (s *Server) handleHello(cc *clientConn, raw []byte) bool {
 		},
 		Capabilities: []string{"streaming", "cancel", "structured_content", "tools_changed"},
 		Limits: &Limits{
-			MaxFrameBytes:    DefaultToolFrameBytes,
+			MaxFrameBytes:    s.maxFrameBytes,
 			DefaultTimeoutMS: int(s.defaultTimeout / time.Millisecond),
 		},
 	}
@@ -433,7 +436,7 @@ func (s *Server) handleToolsList(cc *clientConn, raw []byte) bool {
 		ID:        req.ID,
 		Namespace: s.catalog.Namespace(),
 		Tools:     tools,
-	}, DefaultToolFrameBytes, s.writeTimeout)
+	}, s.maxFrameBytes, s.writeTimeout)
 	return s.handleFrameWriteError(cc, req.ID, "tools.list response", err)
 }
 
@@ -634,7 +637,7 @@ func (s *Server) handleToolsCall(cc *clientConn, raw []byte) bool {
 			Error:             outcome.Error,
 			Terminate:         outcome.Terminate,
 			ElapsedMS:         elapsedMS,
-		}, DefaultToolFrameBytes, s.writeTimeout)
+		}, s.maxFrameBytes, s.writeTimeout)
 		if !s.handleFrameWriteError(cc, req.ID, "tool result", err) {
 			cc.abort()
 		}
