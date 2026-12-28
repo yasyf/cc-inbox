@@ -267,7 +267,7 @@ func newMCPCmd() *cobra.Command {
 	return cmd
 }
 
-const toolsInstructions = "This MCP server holds cci's tools: post, read, inbox, find, close, who and digest write and read the drive's records, as cci in Bash does. Records for this session arrive from the separate cc-inbox channel server as <channel source=\"" + channel.Source + "\"> tags for peer mail, claims, and any lane cci subscribe adds."
+const toolsInstructions = "This MCP server holds cci's tools: post, read, inbox, find, close, who and digest write and read the drive's records, as cci in Bash does. Records for this session arrive from the separate cc-inbox channel server as <channel source=\"" + channel.Source + "\"> tags for peer mail, claims, and any lane cci subscribe adds. Load the `using-cci` skill for kinds, addressing, and defaults."
 
 var (
 	errNoSession    = errors.New("run this from a Claude Code session: no claude ancestor process or " + sessionEnv)

@@ -164,8 +164,8 @@ func open(t *testing.T, st *store.Store, p store.Window) *session {
 	s := start(t, st, window, p, false)
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	init := s.next()
-	if _, ok := init.Result.Capabilities["experimental"].(map[string]any)["claude/channel"]; !ok || !strings.Contains(init.Result.Instructions, Source) || !strings.Contains(init.Result.Instructions, "--resolves <seq>") {
-		t.Fatalf("initialize = %+v", init.Result)
+	if _, ok := init.Result.Capabilities["experimental"].(map[string]any)["claude/channel"]; !ok || !strings.Contains(init.Result.Instructions, Source) || !strings.Contains(init.Result.Instructions, "--resolves <seq>") || len(init.Result.Instructions) > 600 {
+		t.Fatalf("initialize (instructions=%d bytes) = %+v", len(init.Result.Instructions), init.Result)
 	}
 	return s
 }

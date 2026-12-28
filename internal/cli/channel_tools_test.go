@@ -416,18 +416,22 @@ func TestTheToolsServerServesEveryToolAndNeverClaimsAWindowsChannel(t *testing.T
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	var listed struct {
+	var reply struct {
 		Result struct {
-			Tools []struct {
+			Instructions string `json:"instructions"`
+			Tools        []struct {
 				Name string `json:"name"`
 			} `json:"tools"`
 		} `json:"result"`
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &listed); err != nil {
+	if err := json.Unmarshal([]byte(lines[0]), &reply); err != nil || len(reply.Result.Instructions) == 0 || len(reply.Result.Instructions) > 600 {
+		t.Fatalf("cci mcp initialize (err=%v) instructions = %d bytes, want 1..600", err, len(reply.Result.Instructions))
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &reply); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(listed.Result.Tools), len(cli.ChannelTools()); got == 0 || got != want {
+	if got, want := len(reply.Result.Tools), len(cli.ChannelTools()); got == 0 || got != want {
 		t.Fatalf("cci mcp lists %d tools, want all %d", got, want)
 	}
 	if _, err := os.Stat(filepath.Join(home, "channels")); !errors.Is(err, fs.ErrNotExist) {
