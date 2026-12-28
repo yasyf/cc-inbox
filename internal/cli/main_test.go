@@ -37,5 +37,13 @@ func TestMain(m *testing.M) {
 	} {
 		_ = os.Unsetenv(key)
 	}
-	os.Exit(m.Run())
+	kit, err := os.MkdirTemp("/tmp", "cci-dk")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	_ = os.Setenv("DAEMONKIT_HOME", kit)
+	code := m.Run()
+	_ = os.RemoveAll(kit)
+	os.Exit(code)
 }

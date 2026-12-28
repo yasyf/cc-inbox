@@ -104,8 +104,8 @@ type badRequest struct{ error }
 
 func (s *Server) filter(r *http.Request) (store.Filter, error) {
 	q := r.URL.Query()
-	f := store.Filter{Drive: q.Get("drive"), Lanes: q["lane"], LaneAliases: true, To: q.Get("to"), For: q.Get("reader"), Topics: q["topic"], Stack: q.Get("stack"), Target: q.Get("target")}
-	if f.Drive == "" {
+	f := store.Filter{Drive: q.Get("drive"), Lanes: q["lane"], LaneAliases: true, To: q.Get("to"), For: q.Get("reader"), Peer: q.Get("peer"), Topics: q["topic"], Stack: q.Get("stack"), Target: q.Get("target")}
+	if f.Drive == "" && f.Peer == "" {
 		return store.Filter{}, badRequest{errors.New("drive is required")}
 	}
 	for _, k := range q["kind"] {
@@ -175,6 +175,10 @@ func (s *Server) lanes(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
+	if f.Drive == "" {
+		respond(w, nil, badRequest{errors.New("drive is required")})
+		return
+	}
 	records, err := s.st.LaneTips(r.Context(), f.Drive, maxLimit)
 	if records == nil {
 		records = []store.Record{}
@@ -226,6 +230,10 @@ func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
+	if f.Drive == "" {
+		respond(w, nil, badRequest{errors.New("drive is required")})
+		return
+	}
 	if f.Since.IsZero() {
 		f.Since = s.st.Now().Add(-inbox.DigestWindow)
 	}
@@ -244,7 +252,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	if f.After == 0 {
+	if r.URL.Query().Get("since") == "" {
 		f.After = head
 	}
 	flusher, ok := w.(http.Flusher)
@@ -254,6 +262,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-CCI-Head", strconv.FormatInt(head, 10))
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 	owed, failing := head, false

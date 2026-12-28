@@ -1,8 +1,15 @@
 {
   "name": "cc-inbox",
   "private": true,
+  "version": "0.1.0",
+  "type": "module",
   "keywords": ["pi-package"],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
   "pi": {
+    "extensions": ["./pi/extensions/cci.ts"],
     "skills": ["./plugin/skills/using-cci"]
   }
 }

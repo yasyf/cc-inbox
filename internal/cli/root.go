@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -147,13 +148,21 @@ func ownStore(st *store.Store, home string) (*store.Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
+	d, err := daemon.Definition()
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	absHome, err := filepath.Abs(home)
+	if err == nil {
+		absHome, err = filepath.EvalSymlinks(absHome)
+	}
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	st.WriteThrough(daemon.Writes(d, absHome, st.Self()))
 	if os.Getenv(homeEnv) == "" {
-		d, err := daemon.Definition()
-		if err != nil {
-			_ = st.Close()
-			return nil, err
-		}
-		st.WriteThrough(daemon.Writes(d, home, st.Self()))
 		st.FollowThrough(daemon.Follows(home, daemon.Addr))
 	}
 	return st, nil
