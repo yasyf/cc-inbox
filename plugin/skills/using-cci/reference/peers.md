@@ -2,9 +2,9 @@
 
 ## Find and reach a sibling session
 
-Every Claude Code session on this machine is a peer in one machine-wide
+Every agent session on this machine is a peer in one machine-wide
 registry, whatever its drive or worktree. `cci who` lists the live ones, one
-line each, ending with the address `SendMessage` accepts:
+line each, ending with its peer socket address when the host provides one:
 
 ```bash
 cci who
@@ -20,10 +20,10 @@ sole-51 root drive=release-v3 branch=main wt=/Users/me/.orca/workspaces/monorepo
 ```
 
 `--session` takes the id or its prefix, the form agents cite. `--name` takes
-the name `ListAgents` prints, which changes when a session resumes.
+the session's host-assigned name, which changes when a session resumes.
 `--worktree` matches the worktree or cwd. `--repo` matches the `owner/name`
-slug, or the git common dir. Pass the trailing `uds:` address to `SendMessage`; subagents
-can run `cci who` even though they lack `ListAgents`. Without `--all`, a
+slug, or the git common dir. Pass the trailing `uds:` address when your host
+supports direct peer messaging; subagents can run `cci who` too. Without `--all`, a
 session whose process has ended is hidden; with it, the line reads
 `gone, last seen <time>`. Unnarrowed, or with `--drive` alone, `cci who` folds
 subagents and workflow agents that hold no lane, sessions idle over an hour,
@@ -84,8 +84,8 @@ cci post --lane root --kind go --to peer:apply:box-and-capture "stop after this 
 ```
 
 When two live agents share a label, the post fails and names both; address
-one by its agent id. Never `SendMessage` a running workflow agent by its id:
-that resumes a second copy instead of reaching the live one.
+one by its agent id. Never resume a running workflow agent by its id with a
+host messaging tool: that starts a second copy instead of reaching the live one.
 
 Paste `cci me` into a handoff instead of a session name or a PR list:
 

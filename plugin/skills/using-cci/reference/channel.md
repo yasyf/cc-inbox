@@ -1,16 +1,15 @@
-# Channel subscriptions and Monitor watches
+# Channel subscriptions and watches
 
 ## Receive records over the channel
 
 A session launched with `--channels plugin:cc-inbox@cc-inbox` can take its
 records as pushed `<channel source="plugin:cc-inbox:channel">` tags instead
-of a Monitor. `cci subscribe` checks the window's launch flags (reading
+of a watch process. `cci subscribe` checks the window's launch flags (reading
 process arguments or, for a `claude --bg` `--bg-spare` window, the job's
 `respawnFlags` under `<config dir>/jobs/<session prefix>/state.json`) and
 exits non-zero without storing a subscription when `--channels
 plugin:cc-inbox@cc-inbox` (or `--dangerously-load-development-channels`) is
-absent, telling you to launch with that flag or wait with a Monitor over
-`cci watch`. Resuming a previously subscribed session in an unchanneled window
+absent, telling you to launch with that flag or watch with `cci watch`. Resuming a previously subscribed session in an unchanneled window
 drops its prior subscription instead of keeping a dead one, and `cci claim
 --wake` refuses an unchanneled window the same way. The plugin's `channel`
 server, `cci channel --no-tools`, has no
@@ -56,7 +55,7 @@ does a channel whose session transcript still lacks a sent tag either once
 Claude Code answered two requests built after it went out (the later one three
 minutes after), or three minutes after the send while the session sits idle at
 a turn end with no requests in between; the next tag the session hears posts
-`recovered`, closing it. Stop any Monitor that watched the same records after
+`recovered`, closing it. Stop any `cci watch` watching the same records after
 subscribing; records in the overlap arrive twice.
 
 A long-lived session, such as a drive's coordinator, communicator or meta
@@ -160,9 +159,9 @@ minutes reaches no channel and no hook, for any reader; post a stall once and
 repeat it no sooner than every 30 minutes. `cci me` prints the window's
 subscription, to confirm a subscribe took.
 
-## Watch GO lines with a Monitor
+## Watch GO lines
 
-Run the watch as a persistent Monitor's command:
+Run `cci watch` as a persistent watch command:
 
 ```bash
 cci watch --drive monitor-demo --kind go --cursor monitor

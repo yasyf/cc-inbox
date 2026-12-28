@@ -1,0 +1,8 @@
+{
+  "name": "cc-inbox",
+  "private": true,
+  "keywords": ["pi-package"],
+  "pi": {
+    "skills": ["./plugin/skills/using-cci"]
+  }
+}

@@ -29,7 +29,7 @@ block by ref; a native `blocked` record still needs `unblock`.
 
 ## Wait on a stack to apply
 
-In a Claude Code window launched with `--channels plugin:cc-inbox@cc-inbox`,
+In a window with a cci push channel (`--channels plugin:cc-inbox@cc-inbox`),
 subscribe once and claim the stack:
 
 ```bash
@@ -77,7 +77,7 @@ and box names supply no stack ref; write `stack:tunnel/tnt-usw2-1frg9c7`.
 The daemon refreshes registered imports every second, importing later appends
 and new `<inbox>.md.archive/*.md` files
 with the inbox's drive and lane; direct archive imports default to the inbox
-name. Run `cci serve` or start any Claude Code session with the plugin installed
+name. Run `cci serve` or start any session with the plugin installed
 to start or reuse the daemon. Allow the next refresh to finish before reading
 appended records.
 

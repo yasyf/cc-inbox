@@ -2,14 +2,13 @@
 
 ## Use the MCP tools or the CLI
 
-When the cci server's tools (`mcp__plugin_cc-inbox_cci__*`) are in your tools,
-use them rather than Bash. Each defaults to the session's drive, `post` and
+When the `cci` MCP tools are available in your host, you can use them instead of the CLI. Each defaults to the session's drive, `post` and
 `close` default `lane` to this window's, and each returns compact lines:
 `<seq> <kind> <lane>><to> [^re] [x<closed>] [#pr] [+] <text>`, under an
 `@<clock>` line when the minute changes; `+` means a body waits for `read`. The
 `post` tool takes the `cci post` flags lanes pass most as fields, a dash
 becoming an underscore (`lane_ref`), with `attrs` for `--attr`; a post that
-needs another flag, such as `--owned-by` or `--or-heir`, runs in Bash. In a shell,
+needs another flag, such as `--owned-by` or `--or-heir`, runs via the CLI. In a shell,
 `cci post --batch file.json` posts a JSON list of those same objects, so no text
 meets shell quoting. Every record is checked before any is stored, and the list
 stores in one step, so a refusal stores none of it; cci names each refused
@@ -53,7 +52,7 @@ The `post` tool refuses a field it does not advertise. Every flag stays on
 | Route | Fields or flags |
 | --- | --- |
 | MCP `post` tool, 21 fields | `lane`, `drive`, `kind`, `text`, `body`, `path`, `to`, `re`, `resolves`, `pr`, `topic`, `attrs`, `id`, `ccn`, `build`, `lane_ref`, `url`, `outcome`, `commit`, `head`, `records` |
-| `cci post` in Bash only | `--owned-by`, `--successor`, `--or-heir`, `--quoted`, `--pairwise`, `--force`, `--ttl`, `--count`, `--body-file`, `--mode`, `--env`, `--stack`, `--target`, `--board`, `--census`, `--batch`, `--json` |
+| `cci post` CLI only | `--owned-by`, `--successor`, `--or-heir`, `--quoted`, `--pairwise`, `--force`, `--ttl`, `--count`, `--body-file`, `--mode`, `--env`, `--stack`, `--target`, `--board`, `--census`, `--batch`, `--json` |
 
 ## One record per event
 
