@@ -424,6 +424,11 @@ jobs:
           jq -e '.hooks | length == 8' plugin/hooks/hooks.json
           test -L plugin/bin/cci
           tail -n +2 plugin/descriptor/cci.binrun.tmpl | sed -E 's/__SIZE_[A-Z0-9_]+__/1/g' | jq -e '.platforms | length == 4'
+      - name: Grok loads Claude's hooks with each HTTP hook as its cci command, since it drops the X-Cci-Hook header
+        run: |
+          jq -e '. == {"name":"cc-inbox","mcpServers":"./.claude-plugin/plugin.json","hooks":"./hooks/hooks-grok.json"}' plugin/.grok-plugin/plugin.json
+          jq -e '[.hooks[][].hooks[] | .type == "command" and (keys - ["type","command","timeout"] == [])] | all' plugin/hooks/hooks-grok.json
+          jq -e --slurpfile grok plugin/hooks/hooks-grok.json 'walk(if type == "object" and .type == "http" then {type: "command", command: ("\"${GROK_PLUGIN_ROOT}/bin/cci\" hook " + (.url | split("/") | last)), timeout} elif type == "string" then gsub("CLAUDE_PLUGIN_ROOT"; "GROK_PLUGIN_ROOT") else . end) == $grok[0]' plugin/hooks/hooks.json
       - name: Every cci MCP server's config is the same in every plugin version, so /reload-plugins keeps it running
         run: jq -e '[.mcpServers[] | (tostring | contains("CLAUDE_PLUGIN_ROOT}") | not) and (.type == "http" or .env.CLAUDE_PLUGIN_ROOT == "")] | all' plugin/.claude-plugin/plugin.json
       - name: The channel is a server of its own that serves no tools, so no tool call starts it

@@ -1,0 +1,5 @@
+{
+  "name": "cc-inbox",
+  "mcpServers": "./.claude-plugin/plugin.json",
+  "hooks": "./hooks/hooks-grok.json"
+}

@@ -1,0 +1,61 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook session-start", "timeout": 15 },
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook announce", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook post-tool-use", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook post-tool-use", "timeout": 10 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook stop", "timeout": 10 }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook stop-failure", "timeout": 10 }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook subagent-stop", "timeout": 10 }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook prompt", "timeout": 10 }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${GROK_PLUGIN_ROOT}/bin/cci\" hook session-end", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
