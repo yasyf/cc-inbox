@@ -1,6 +1,6 @@
 ---
 name: using-cci
-description: Load when posting or reading drive records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; watching a drive; finding or reaching a local agent session, root, or worktree; or replacing markdown inbox appends or ephemeral cc-notes status with cci.
+description: Load when posting or reading drive records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; watching drives; finding or reaching a local session, root, or worktree; or moving markdown inboxes or ephemeral cc-notes status to cci.
 ---
 
 # Using cci
