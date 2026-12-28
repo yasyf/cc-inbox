@@ -133,7 +133,7 @@ func (c *consentKey) Approve(_ context.Context, a pairing.Ask) (pairing.Attestat
 	}
 	pub, _ := c.key.PublicKey.Bytes()
 	kid := sha256.Sum256(pub)
-	return pairing.Attestation{KeyID: hex.EncodeToString(kid[:]), Sig: base64.StdEncoding.EncodeToString(sig), SignedBy: "yasyf@studio"}, nil
+	return pairing.Attestation{KeyID: hex.EncodeToString(kid[:]), Sig: base64.StdEncoding.EncodeToString(sig), SignedBy: "alice@host-a"}, nil
 }
 
 type denyConsent struct{}

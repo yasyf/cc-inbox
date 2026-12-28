@@ -74,7 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such as a Cursor VM, can post to a session it has never seen. A session id
   prefix still has to resolve against the registry.
 - A pairing, enrollment or issuer grant that finds no approver says why, from
-  synckitd's `why`, such as `no peer could approve consent: yasyf@forge
+  synckitd's `why`, such as `no peer could approve consent: alice@host-b
   unreachable`, so a tailnet outage no longer reads as a routing bug.
 - A session no longer hears each check run twice, or a skipped job at all.
   GitHub announces a check run it creates already finished with a `created`
@@ -125,7 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing delivers. The claims stay either way.
 
 - `service.Record` carries `Builds`, posted as the record's `builds` refs, so
-  a service such as Platy can name a release's build and launcher URLs and
+  a release service can name a release's build and launcher URLs and
   reach the session that claims either one.
 
 - A channel subscriber hears each `release` record on the `release` drive
@@ -269,8 +269,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Every record addressed to a lane reaches it, whatever its kind. A
   subscription's `--mute-kinds` now drops only records not addressed to its
-  reader, those to `all` included, so root's `go` to `platform`, `sandsql` and
-  `iris` reaches each of them on the channel and through the `PostToolUse` hook
+  reader, those to `all` included, so root's `go` to `platform`, `storage` and
+  `web` reaches each of them on the channel and through the `PostToolUse` hook
   while their `--mute-kinds report,opened` still keeps other lanes' reports and
   opened records off them. A lane's report addressed to root arrives too.
 
@@ -763,7 +763,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A reply reaches only the lanes its `--to` names. `--reader`, a session's
   channel, the MCP `inbox` tool and `cci tail`'s addressed-first page no longer
   also deliver a record that answers one of the reader's own records but names
-  other lanes, such as root's `owner` record to `iris` with `--re` on the
+  other lanes, such as root's `owner` record to `web` with `--re` on the
   communicator's record, which reached the communicator too. A reply posted with
   no `--to` still reaches the writer of the record it answers, since `cci post`
   addresses it there.
@@ -1740,10 +1740,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `cci relay found` founds a relay mesh as its first owner. It sends the STS
-  caller proof that `ci cci-relay prove` prints, with this node's Secure
-  Enclave endorsement, then joins as owner. Before it, no client could create
-  a mesh, so `cci relay join` had no member to join as.
+- `cci relay found` founds a relay mesh as its first owner. It sends a
+  caller-supplied proof with this node's Secure Enclave endorsement, then joins
+  as owner. Before it, no client could create a mesh, so `cci relay join` had no
+  member to join as.
 - `cci relay enroll` admits a pinned owner node or a scoped service key to a
   relay mesh. The owner approves with Touch ID through `synckitd consent
   request`, and the command shares the current group key with the new member.

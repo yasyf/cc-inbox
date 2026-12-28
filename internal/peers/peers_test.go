@@ -29,7 +29,7 @@ func TestResolveJoinsHarnessAndFilters(t *testing.T) {
 	}
 	statusAt := clock.Now().Add(-2 * time.Minute).UnixMilli()
 	for name, body := range map[string]string{
-		"11.json": `{"pid":11,"sessionId":"aaaa1111-root","cwd":"/w/alewife","startedAt":1,"messagingSocketPath":"/tmp/cc-socks/11.sock","name":"alewife-6d","status":"idle","statusUpdatedAt":` + itoa(statusAt) + `}`,
+		"11.json": `{"pid":11,"sessionId":"aaaa1111-root","cwd":"/w/alpha","startedAt":1,"messagingSocketPath":"/tmp/cc-socks/11.sock","name":"alpha-6d","status":"idle","statusUpdatedAt":` + itoa(statusAt) + `}`,
 		"22.json": `{"pid":22,"sessionId":"bbbb2222-bare","cwd":"/w/sole","startedAt":1,"messagingSocketPath":"/tmp/cc-socks/22.sock","name":"sole-51","status":"busy","statusUpdatedAt":` + itoa(statusAt) + `}`,
 	} {
 		if err := os.WriteFile(filepath.Join(cfg, "sessions", name), []byte(body), 0o600); err != nil {
@@ -40,7 +40,7 @@ func TestResolveJoinsHarnessAndFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []store.Peer{
-		{Session: "aaaa1111-root", Role: "root", Description: "cci mesh discovery", Tags: []string{"mesh"}, Branch: "alice/fix-42", Worktree: "/w/alewife", Remote: "acme/app"},
+		{Session: "aaaa1111-root", Role: "root", Description: "cci mesh discovery", Tags: []string{"mesh"}, Branch: "alice/fix-42", Worktree: "/w/alpha", Remote: "acme/app"},
 		{Session: "cccc3333-codex", Role: "codex", Description: "sweep", Branch: "sweep-1"},
 	} {
 		if _, err := st.Announce(ctx, p); err != nil {
@@ -97,7 +97,7 @@ func TestResolveJoinsHarnessAndFilters(t *testing.T) {
 	announced := render.Stamp(clock.Now().Add(-5*time.Minute), clock.Now())
 	status := render.Stamp(time.UnixMilli(statusAt), clock.Now())
 	want := map[string]string{
-		"aaaa1111-root":  `alewife-6d root drive=b577ef71 branch=alice/fix-42 wt=/w/alewife gone, last seen ` + announced + ` "cci mesh discovery" #mesh session=aaaa1111 -> uds:/tmp/cc-socks/11.sock`,
+		"aaaa1111-root":  `alpha-6d root drive=b577ef71 branch=alice/fix-42 wt=/w/alpha gone, last seen ` + announced + ` "cci mesh discovery" #mesh session=aaaa1111 -> uds:/tmp/cc-socks/11.sock`,
 		"bbbb2222-bare":  `sole-51 session cwd=/w/sole gone, last seen ` + status + ` session=bbbb2222 -> uds:/tmp/cc-socks/22.sock`,
 		"cccc3333-codex": `- codex branch=sweep-1 seen 5m "sweep" session=cccc3333`,
 	}
@@ -149,7 +149,7 @@ func TestAgentViewsLeaveTheRootItsWindow(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(cfg, "sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg, "sessions", "11.json"), []byte(`{"pid":11,"sessionId":"aaaa1111-root","cwd":"/w/alewife","startedAt":1,"messagingSocketPath":"/tmp/cc-socks/11.sock","name":"alewife-6d","status":"idle","statusUpdatedAt":1}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cfg, "sessions", "11.json"), []byte(`{"pid":11,"sessionId":"aaaa1111-root","cwd":"/w/alpha","startedAt":1,"messagingSocketPath":"/tmp/cc-socks/11.sock","name":"alpha-6d","status":"idle","statusUpdatedAt":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Announce(ctx, store.Peer{Session: "aaaa1111-root", Agent: "aapi-0123", AgentName: "api-lane"}); err != nil {
@@ -163,7 +163,7 @@ func TestAgentViewsLeaveTheRootItsWindow(t *testing.T) {
 	for _, v := range views {
 		byAgent[v.Agent] = v
 	}
-	if root := byAgent[""]; root.Name != "alewife-6d" || root.Address == "" || root.Thread() != "aaaa1111" {
+	if root := byAgent[""]; root.Name != "alpha-6d" || root.Address == "" || root.Thread() != "aaaa1111" {
 		t.Fatalf("root view = %+v", root)
 	}
 	if agent := byAgent["aapi-0123"]; agent.Name != "api-lane" || agent.Address != "" || agent.Thread() != "aaaa1111/api-lane" || !agent.Live {

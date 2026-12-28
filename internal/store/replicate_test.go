@@ -77,17 +77,17 @@ func TestCompactionHoldsUnackedRows(t *testing.T) {
 	ctx := context.Background()
 	st, clock := testutil.Store(t)
 	first := testutil.Post(t, st, store.Record{Kind: kinds.Note, Text: "acked by both"})
-	testutil.Post(t, st, store.Record{Kind: kinds.Note, Text: "acked by forge only"})
-	if err := st.Ack(ctx, "forge", first.Seq+1); err != nil {
+	testutil.Post(t, st, store.Record{Kind: kinds.Note, Text: "acked by peer-a only"})
+	if err := st.Ack(ctx, "peer-a", first.Seq+1); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Ack(ctx, "relay", first.Seq); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Ack(ctx, "forge", first.Seq); err != nil {
+	if err := st.Ack(ctx, "peer-a", first.Seq); err != nil {
 		t.Fatal(err)
 	}
-	if marks, err := st.Watermarks(ctx); err != nil || marks["forge"] != first.Seq+1 || marks["relay"] != first.Seq {
+	if marks, err := st.Watermarks(ctx); err != nil || marks["peer-a"] != first.Seq+1 || marks["relay"] != first.Seq {
 		t.Fatalf("Watermarks() = %v, %v; an ack must never lower one", marks, err)
 	}
 	clock.Advance(72 * time.Hour)
@@ -243,7 +243,7 @@ func TestCompactionKeepsTheResolverOfAHeldRow(t *testing.T) {
 	ctx := context.Background()
 	a, clock := testutil.Store(t)
 	b, _ := testutil.Store(t)
-	if err := a.Ack(ctx, "forge", 0); err != nil {
+	if err := a.Ack(ctx, "peer-a", 0); err != nil {
 		t.Fatal(err)
 	}
 	ask := testutil.Post(t, a, store.Record{Lane: "root", Kind: kinds.Ask, Text: "ship it?"})

@@ -1,7 +1,7 @@
 {
   "status": "EXACT_ACTUAL_CLI_SOURCE_ASSETS_FOR_PRIVATE_CI_NO_EXECUTION",
   "parent_packet": {
-    "path": "/Users/yasyf/.local/state/host-pressure-recovery/runs/20261026T235128-repeat/fundamental-efficiency/lr-board-wire-v3-consumer-source-v1/source-input.json",
+    "path": "/work/runs/sample/source-input.json",
     "sha256": "716956645e22a49c42bf1a59b850ac717c1c613c200bd3415314b30c85830e8f"
   },
   "entrypoint": "board_rows.py",

@@ -70,9 +70,9 @@ with the updated `--tag` list whenever the daemon's lane set changes, or pass
 `--tag=` to clear it. `--role daemon` keeps the row out of unnarrowed `cci who`
 and workspace session adoption; `cci who --role daemon` lists it.
 
-## Message a running Workflow agent
+## Message a running workflow agent
 
-A Workflow tool agent is named by its label and announced with role
+A workflow subagent is named by its label and announced with role
 `workflow`. It never runs `cci subscribe`: a subagent bound to no lane gets
 every record addressed to its peer address in its next tool result. From the
 root, `peer:<label>` reaches one of the root's own agents, a live one before

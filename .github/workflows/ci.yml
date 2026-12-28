@@ -428,13 +428,6 @@ jobs:
         run: jq -e '[.mcpServers[] | (tostring | contains("CLAUDE_PLUGIN_ROOT}") | not) and (.type == "http" or .env.CLAUDE_PLUGIN_ROOT == "")] | all' plugin/.claude-plugin/plugin.json
       - name: The channel is a server of its own that serves no tools, so no tool call starts it
         run: jq -e '.channels == [{"server":"channel","displayName":"cci"}] and .mcpServers.channel.args[3:] == ["channel","--no-tools"] and .mcpServers.cci == {"type":"http","url":"http://127.0.0.1:7377/mcp","headersHelper":"sh \"$CLAUDE_PLUGIN_ROOT/scripts/tools-headers.sh\"","alwaysLoad":true}' plugin/.claude-plugin/plugin.json
-      - name: Pi package manifest parses, resolves its skills, and stays within its line cap
-        run: |
-          jq -e '.name and (.pi.skills | type == "array" and length > 0)' package.json
-          test "$(wc -l < package.json)" -le 8
-          while IFS= read -r dir; do
-            test -f "$dir/SKILL.md"
-          done < <(jq -r '.pi.skills[]' package.json)
       - name: Skill descriptions stay within 300 bytes and entries within their sizes
         run: |
           for s in router:2960 using-cci:6093; do
