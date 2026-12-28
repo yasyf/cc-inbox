@@ -17,6 +17,7 @@ import (
 
 	"github.com/yasyf/cc-inbox/internal/hook"
 	"github.com/yasyf/cc-inbox/internal/kinds"
+	"github.com/yasyf/cc-inbox/internal/render"
 	"github.com/yasyf/cc-inbox/internal/store"
 	"github.com/yasyf/cc-inbox/internal/testutil"
 )
@@ -926,7 +927,7 @@ func TestPostToolUseNamesWorkflowAgentsAndDeliversTheirPeerRecords(t *testing.T)
 	if err := hook.PostToolUse(ctx, st, agent, window, &out); err != nil {
 		t.Fatal(err)
 	}
-	if got := hookContext(t, &out, "PostToolUse"); !strings.Contains(got, "addressed to peer:s1/a7bb-0123") || !strings.Contains(got, "stop after this file") || strings.Contains(got, "for a lane") {
+	if got := hookContext(t, &out, "PostToolUse"); !strings.HasPrefix(got, "cci @") || !strings.Contains(got, "root>peer:s1/a7bb-0123 stop after this file") || strings.Contains(got, "for a lane") {
 		t.Fatalf("workflow agent's delivery = %q", got)
 	}
 	out.Reset()
@@ -936,6 +937,64 @@ func TestPostToolUseNamesWorkflowAgentsAndDeliversTheirPeerRecords(t *testing.T)
 	var root bytes.Buffer
 	if err := hook.PostToolUse(ctx, st, hook.Payload{SessionID: "s1", Event: "PostToolUse"}, window, &root); err != nil || root.Len() != 0 {
 		t.Fatalf("unbound root thread got %q, %v", root.String(), err)
+	}
+}
+
+func TestPostToolUseCompactHeaderAndSingleTimePerDelivery(t *testing.T) {
+	st, clock := testutil.Store(t)
+	ctx := context.Background()
+	p := hook.Payload{
+		SessionID:      "12345678-1234-1234-1234-1234567890ab",
+		AgentID:        "a7bb0123456789ab",
+		TranscriptPath: filepath.Join(t.TempDir(), "s.jsonl"),
+		Cwd:            t.TempDir(),
+		Event:          "PostToolUse",
+	}
+	peer := store.PeerAddress(p.Key().String())
+	const maxHeaderBytes = 15 // "cci @12:59 PM:\n"
+	deliver := func(want ...store.Record) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := hook.PostToolUse(ctx, st, p, noWindow, &out); err != nil {
+			t.Fatal(err)
+		}
+		got := hookContext(t, &out, "PostToolUse")
+		lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+		wantHeader := "cci @" + render.Stamp(clock.Now(), clock.Now()) + ":"
+		if lines[0] != wantHeader {
+			t.Fatalf("header = %q, want %q (full: %q)", lines[0], wantHeader, got)
+		}
+		if headerBytes := len(lines[0]) + 1; headerBytes > maxHeaderBytes {
+			t.Fatalf("header+newline = %d UTF-8 bytes, want <= %d (%q)", headerBytes, maxHeaderBytes, lines[0])
+		}
+		if strings.Count(got, "@") != 1 {
+			t.Fatalf("expected one @time per delivery, got %q", got)
+		}
+		if len(lines) != 1+len(want) {
+			t.Fatalf("lines = %q, want header + %d records", lines, len(want))
+		}
+		for i, r := range want {
+			if gotLine, wantLine := lines[i+1], render.Compact(r, 0); gotLine != wantLine {
+				t.Fatalf("record %d = %q, want %q", i, gotLine, wantLine)
+			}
+		}
+	}
+
+	r1 := testutil.Post(t, st, store.Record{Drive: "d", Lane: "root", Kind: kinds.Go, To: []string{peer}, Text: "first order"})
+	clock.Advance(2 * time.Minute)
+	r2 := testutil.Post(t, st, store.Record{Drive: "d", Lane: "root", Kind: kinds.Note, To: []string{peer}, Text: "second update"})
+	deliver(r1, r2)
+
+	r3 := testutil.Post(t, st, store.Record{Drive: "d", Lane: "root", Kind: kinds.Ask, To: []string{peer}, Text: "same minute?"})
+	deliver(r3)
+
+	clock.Advance(7*time.Hour + 5*time.Minute)
+	r4 := testutil.Post(t, st, store.Record{Drive: "d", Lane: "root", Kind: kinds.Note, To: []string{peer}, Text: "later minute"})
+	deliver(r4)
+
+	var empty bytes.Buffer
+	if err := hook.PostToolUse(ctx, st, p, noWindow, &empty); err != nil || empty.Len() != 0 {
+		t.Fatalf("empty follow-up wrote %q, %v", empty.String(), err)
 	}
 }
 
@@ -978,7 +1037,7 @@ func TestPostToolUseLeadsWithTheOpenAsksBehindABacklog(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "open asks addressed to root, newest first") || !strings.HasPrefix(lines[1], fmt.Sprintf("#%d ", fresh.Seq)) || !strings.HasSuffix(lines[1], "which branch? (open 2m)") {
 		t.Fatalf("the newest open ask does not lead: %q", got)
 	}
-	open, replay, ok := strings.Cut(got, "cci records addressed to root; act on each:\n")
+	open, replay, ok := strings.Cut(got, "cci @"+render.Stamp(clock.Now(), clock.Now())+":\n")
 	if !ok || strings.Contains(replay, "backlog 199") || strings.Contains(replay, "which branch?") {
 		t.Fatalf("cursor replay changed: %q", got)
 	}
@@ -993,7 +1052,7 @@ func TestPostToolUseLeadsWithTheOpenAsksBehindABacklog(t *testing.T) {
 }
 
 func TestTheOpenAskHeaderPrintsOncePerAsk(t *testing.T) {
-	st, _ := testutil.Store(t)
+	st, clock := testutil.Store(t)
 	ctx := context.Background()
 	p := bindRoot(t, st)
 	deliver := func(event string) string {
@@ -1010,7 +1069,8 @@ func TestTheOpenAskHeaderPrintsOncePerAsk(t *testing.T) {
 		}
 		return hookContext(t, &out, event)
 	}
-	const listed, unchanged = "open asks addressed to root, newest first", "cci records addressed to root; act on each:"
+	const listed = "open asks addressed to root, newest first"
+	unchanged := "cci @" + render.Stamp(clock.Now(), clock.Now()) + ":"
 	asks := map[string]int64{}
 	for _, tt := range []struct {
 		event   string
@@ -1270,10 +1330,10 @@ func TestAClaimedLaneTakesTheThreadOffTheRootItsPostsBoundIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := hookContext(t, &out, "PostToolUse")
-	if !strings.Contains(got, "addressed to owner-relay") || !strings.Contains(got, "landed #12") {
+	if !strings.HasPrefix(got, "cci @") || !strings.Contains(got, "report root landed #12") {
 		t.Fatalf("owner-relay mail missing: %q", got)
 	}
-	for _, unwanted := range []string{"merge the stack?", "for the coordinator", "addressed to root"} {
+	for _, unwanted := range []string{"merge the stack?", "for the coordinator"} {
 		if strings.Contains(got, unwanted) {
 			t.Fatalf("root mail reached the owner-relay thread, %q: %q", unwanted, got)
 		}
