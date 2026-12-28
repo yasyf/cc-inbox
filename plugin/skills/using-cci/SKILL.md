@@ -1,6 +1,6 @@
 ---
 name: using-cci
-description: Load when posting or reading drive coordination records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; when watching a drive with a Monitor; when finding or reaching another Claude Code or Cursor session, root, or worktree on this machine; or when replacing markdown inbox appends or ephemeral cc-notes status with cci. Covers kinds, closures, stack and target references, cursors, the peer registry, Cursor IDE vs Cloud Agent guidance, and durable knowledge in cc-notes.
+description: Load when posting or reading drive records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; watching a drive with a Monitor; finding or reaching a local Claude Code or Cursor session, root, or worktree; or replacing markdown inbox appends or ephemeral cc-notes status with cci.
 ---
 
 # Using cci
