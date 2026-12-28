@@ -25,27 +25,35 @@ it running. Subscribe once:
 cci subscribe --drive release-demo --reader root --kind incident,decide,ask
 ```
 
-Each tag's `seq`, `kind`, and `lane` attributes carry the record's header,
-and its body is the record's compact line, the line `cci tail` prints, under
-an `@<clock>` line. A `+` marks text or a body the line leaves out;
-`cci show <seq>` or the `read` tool prints the whole record. A record addressed to its reader
-carries that rest under its line when it fits 2,000 bytes, so that reader needs no read for it. In a window launched with the
-channel, the `PostToolUse` hook skips what the channel delivered, and the
-channel skips what the hook delivered first. The channel moves its cursor past
-a record only once the session's transcript shows its tag on the main thread,
-so a tag Claude Code never showed the session still reaches it through the
-hook, and a tag arriving mid-turn can arrive from the hook as well. Delivery is
-at-least-once, so skip a seq you have already handled. The subscription survives compaction and `/clear`, and
-the `SessionStart` hook carries it into a resumed session. Re-running
+From this session's start each record addressed to its peer: address arrives,
+and after it runs `cci subscribe` each record for its reader too, as a
+<channel source="plugin:cc-inbox:channel" seq kind lane> tag whose body is its
+compact line under an `@<time>` line,
+`<seq> <kind> <lane> [^<re>] [x<closed>] [<repo>#<pr>] [t:<topic>] [+] <text>`;
+act on it as on a `cci tail` line. A `+` marks text or a body the line leaves
+out, and the read tool prints the record whole; a record addressed to its
+reader carries that rest under its line when it fits 2,000 bytes, so it needs
+no read. In Bash, `cci show <seq>` prints the record whole too. The PostToolUse
+hook skips each record the channel sent, unless the session stops hearing the
+channel; a record's cursor moves once this session's transcript shows its tag,
+so a restarted channel repeats one it sent before then: skip a seq you have
+already handled. In a window launched with the channel, the channel also skips
+what the hook delivered first, and because the cursor moves only once the
+main-thread transcript shows the tag, a tag Claude Code never showed the
+session still reaches it through the hook, and a tag arriving mid-turn can
+arrive from the hook as well. The subscription survives compaction and `/clear`,
+and the `SessionStart` hook carries it into a resumed session. Re-running
 `cci subscribe` replaces it, and `cci unsubscribe` ends it. Only the main
 thread subscribes: both commands refuse to run in a subagent or teammate,
 whose lane records reach it through the `PostToolUse` hook instead.
 The cursor starts at the head when you subscribe and defaults to
 `channel-<session>`. A channel Claude Code starts, as on a resume or a
-reconnect, begins at the head instead of replaying what the cursor missed: one
-`skipped` tag counts the records addressed to the reader it passed over, and
-the `inbox` tool or `cci tail --since` reads them; a registered session's
-channel replays them instead. Claude Code reads only a
+reconnect, begins at the head instead of replaying what the cursor missed. A
+`skipped` tag counts the records addressed to the reader from before this
+channel started, which the inbox tool reads; a session `cci session register`
+keeps gets them instead, its owner records one tag each, then the rest as one
+`batch` tag. `cci tail --since` also reads skipped records. Claude Code reads
+only a
 window's newest channel server and leaves the older ones running, so the newest
 to start owns the window: an older one delivers nothing, moves no cursor, and
 exits. A subscribed channel that stops any other way, such as Claude Code
@@ -145,9 +153,11 @@ record of a kind (other than unaddressed `applied` releases), follow its drive:
 
 `--batch-kinds report,note` holds those addressed kinds off a window until one
 tag carries them together, at most every five minutes and at once ahead of any
-other record, so they never wake it alone. The tag keeps the newest record per
-kind, lane and topic, and per pull request for `head`, within about 3 KB, and ends in
-a `+N more` line naming the `cci tail` that reads the rest. `cci tail --to <lane> --mail`, from
+other record, so they never wake it alone (keeping kinds separate). A `batch`
+tag carries several records, one compact line each: the newest per lane and
+topic, per pull request for head, and per pull request and check for github,
+within about 3 KB, ending in a `+N more` line naming the cci tail that reads
+the rest. `cci tail --to <lane> --mail`, from
 the thread bound as that lane, reads its mail through the hook's cursor, so a
 wait and the hook deliver a record once. `--to <stem> --mail` from a numbered
 lane that holds the stem reads the same mail through the same cursor. A delivered line names no recipients;

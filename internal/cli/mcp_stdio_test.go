@@ -181,6 +181,10 @@ func TestMCPStdioResolvesSessionViaWorkspaceAndDynamicHookLease(t *testing.T) {
 	if initReply["error"] != nil {
 		t.Fatalf("initialize error: %#v", initReply)
 	}
+	result, _ := initReply["result"].(map[string]any)
+	if got, _ := result["instructions"].(string); len(got) == 0 || len(got) > 600 {
+		t.Fatalf("mcp-stdio instructions = %d bytes, want 1..600", len(got))
+	}
 	notify(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 
 	// Call 1: post without drive or lane — resolves via workspace-scoped binding!

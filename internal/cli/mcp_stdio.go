@@ -21,7 +21,8 @@ import (
 
 const stdioToolsInstructions = "This MCP server exposes cci's tools (post, read, inbox, find, close, who, digest) over stdio for Cursor and other stdio MCP hosts. " +
 	"Unlike Claude Code, Cursor has no channel push server: read unread records with inbox/read or through Cursor hooks. " +
-	"Inside Cursor Cloud Agents, prefer cursor-subscriptions for GitHub PR/CI events and SendToAgent/ListTrackedTasks for Cursor Project coordination."
+	"Inside Cursor Cloud Agents, prefer cursor-subscriptions for GitHub PR/CI events and SendToAgent/ListTrackedTasks for Cursor Project coordination. " +
+	"Load the `using-cci` skill (`reference/cursor.md`) for full usage."
 
 type mcpStdioOptions struct {
 	Workspace string
