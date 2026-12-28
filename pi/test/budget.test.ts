@@ -30,6 +30,8 @@ test("the pi extension stays within its line budget", () => {
 });
 
 test("nothing sleeps or polls", () => {
-  const offenders = SOURCES.filter((file) => /\b(?:sleep|setInterval)\(/.test(readFileSync(file, "utf8"))).map((file) => basename(file));
+  const offenders = SOURCES.filter((file) =>
+    /\b(?:sleep|setInterval)\(/.test(readFileSync(file, "utf8")),
+  ).map((file) => basename(file));
   assert.deepEqual(offenders, []);
 });

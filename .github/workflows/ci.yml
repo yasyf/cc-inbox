@@ -449,9 +449,17 @@ jobs:
         run: uv run --python 3.13 --script plugin/capt-hook/hooks/tests/test_pack.py
       - name: capt-hook pack inline tests
         run: uvx capt-hook pack test plugin
-      - name: Pi package manifest, tests, and LOC budget
+      - name: Pi package manifest, formatting, typecheck, tests, and LOC budget
         run: |
           jq -e '.pi.extensions == ["./pi/extensions/cci.ts"]' package.json
+          npm install --no-save --no-package-lock --no-audit --no-fund --ignore-scripts \
+            @earendil-works/pi-coding-agent@1.12.0 \
+            @earendil-works/pi-tui@1.12.0 \
+            typescript@5.9.3 \
+            @types/node@24 \
+            prettier@3.10.3
+          npx --no-install prettier --check --print-width 100 'pi/**/*.ts'
+          npx --no-install tsc --strict --noEmit --target es2024 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --erasableSyntaxOnly --verbatimModuleSyntax --skipLibCheck --types node pi/extensions/*.ts pi/test/*.test.ts
           node --test pi/test/*.test.ts
 
   provisioning-candidate:
