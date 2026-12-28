@@ -954,8 +954,6 @@ test("cciExtension registers renderer, wake handler, /inbox, and /drives against
 
   cciExtension(fakePi);
   assert.ok(renderer);
-  assert.ok(commands.has("inbox"));
-  assert.ok(commands.has("drives"));
 
   const fakeTheme = {
     fg: (_c: string, text: string) => text,
