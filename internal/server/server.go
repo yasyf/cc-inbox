@@ -252,7 +252,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	if f.After == 0 {
+	if r.URL.Query().Get("since") == "" {
 		f.After = head
 	}
 	flusher, ok := w.(http.Flusher)
@@ -262,6 +262,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-CCI-Head", strconv.FormatInt(head, 10))
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 	owed, failing := head, false

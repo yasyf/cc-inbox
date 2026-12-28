@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -242,5 +243,85 @@ func TestStreamPeerAndLane(t *testing.T) {
 	})
 	if boundGot[0].Seq != wantLane.Seq || boundGot[1].Seq != wantCross.Seq {
 		t.Fatalf("bound stream = %+v, want #%d and #%d", boundGot, wantLane.Seq, wantCross.Seq)
+	}
+}
+
+func TestStreamHeadAndZeroSince(t *testing.T) {
+	st, _ := testutil.Store(t)
+	s := server.New(st, 5*time.Millisecond)
+	t.Cleanup(s.Close)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+
+	open := func(t *testing.T, path string) *http.Response {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		t.Cleanup(cancel)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			t.Fatalf("GET %s = %d, want %d", path, resp.StatusCode, http.StatusOK)
+		}
+		return resp
+	}
+
+	firstRecord := func(t *testing.T, resp *http.Response) store.Record {
+		t.Helper()
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var r store.Record
+			if err := json.Unmarshal([]byte(data), &r); err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}
+		t.Fatalf("stream ended without a record: %v", scanner.Err())
+		return store.Record{}
+	}
+
+	emptyResp := open(t, "/v1/stream?peer=s1")
+	if got := emptyResp.Header.Get("X-CCI-Head"); got != "0" {
+		_ = emptyResp.Body.Close()
+		t.Fatalf("empty stream X-CCI-Head = %q, want %q", got, "0")
+	}
+	_ = emptyResp.Body.Close()
+
+	first := testutil.Post(t, st, store.Record{Drive: "d1", Kind: kinds.Ask, To: []string{"peer:s1"}, Text: "during gap"})
+	s.Kick()
+
+	resumeZero := open(t, "/v1/stream?peer=s1&since=0")
+	defer func() { _ = resumeZero.Body.Close() }()
+	if got := resumeZero.Header.Get("X-CCI-Head"); got != strconv.FormatInt(first.Seq, 10) {
+		t.Fatalf("resume zero X-CCI-Head = %q, want %d", got, first.Seq)
+	}
+	if got := firstRecord(t, resumeZero); got.Seq != first.Seq || got.Text != "during gap" {
+		t.Fatalf("resume zero record = %+v, want #%d", got, first.Seq)
+	}
+
+	headResp := open(t, "/v1/stream?peer=s1")
+	head := headResp.Header.Get("X-CCI-Head")
+	_ = headResp.Body.Close()
+	if head != strconv.FormatInt(first.Seq, 10) {
+		t.Fatalf("head stream X-CCI-Head = %q, want %d", head, first.Seq)
+	}
+
+	second := testutil.Post(t, st, store.Record{Drive: "d1", Kind: kinds.Note, To: []string{"peer:s1"}, Text: "after head"})
+	s.Kick()
+
+	resumeHead := open(t, "/v1/stream?peer=s1&since="+head)
+	defer func() { _ = resumeHead.Body.Close() }()
+	if got := firstRecord(t, resumeHead); got.Seq != second.Seq || got.Text != "after head" {
+		t.Fatalf("resume head record = %+v, want #%d", got, second.Seq)
 	}
 }
