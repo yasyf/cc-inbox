@@ -133,9 +133,11 @@ func postCommand() (*cobra.Command, func(*cobra.Command, *store.Store, []string,
 			}
 		}
 		if r.Refs.Path != "" {
-			if r.Refs.Path, err = keepPath(cmd, st, r.Refs.Path); err != nil {
+			kept, err := keepPath(cmd, st, r.Refs.Path)
+			if err != nil {
 				return postPlan{}, err
 			}
+			r.Refs.Path = kept
 		}
 		switch {
 		case len(args) == 1 || cmd.Flags().Changed("text"):
