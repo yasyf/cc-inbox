@@ -158,3 +158,89 @@ func TestPeersEndpoint(t *testing.T) {
 	get(t, srv, "/v1/peers?pr=30431&build=9", http.StatusBadRequest, &bad)
 	get(t, srv, "/v1/peers?pr=30431&ref=nokey", http.StatusBadRequest, &bad)
 }
+
+func TestPeerEndpoints(t *testing.T) {
+	st, _ := testutil.Store(t)
+	first := testutil.Post(t, st, store.Record{Drive: "d1", Kind: kinds.Note, To: []string{"peer:s1"}, Text: "hi"})
+	second := testutil.Post(t, st, store.Record{Drive: "d2", Kind: kinds.Ask, To: []string{"peer:s1"}, Text: "need check"})
+	testutil.Post(t, st, store.Record{Drive: "d2", Kind: kinds.Note, To: []string{"peer:other"}, Text: "skip"})
+	s := server.New(st, 10*time.Millisecond)
+	t.Cleanup(s.Close)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+
+	var records []store.Record
+	get(t, srv, "/v1/records?peer=s1", http.StatusOK, &records)
+	if len(records) != 2 || records[0].Seq != first.Seq || records[1].Seq != second.Seq || records[1].Status != "open" {
+		t.Fatalf("peer records = %+v", records)
+	}
+	var bad map[string]string
+	get(t, srv, "/v1/lanes?peer=s1", http.StatusBadRequest, &bad)
+	get(t, srv, "/v1/digest?peer=s1", http.StatusBadRequest, &bad)
+}
+
+func TestStreamPeerAndLane(t *testing.T) {
+	st, _ := testutil.Store(t)
+	testutil.Post(t, st, store.Record{Drive: "d1", Kind: kinds.Note, To: []string{"peer:s1"}, Text: "before"})
+	s := server.New(st, 5*time.Millisecond)
+	t.Cleanup(s.Close)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+
+	readStream := func(t *testing.T, path string, want int, post func()) []store.Record {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want %d", path, resp.StatusCode, http.StatusOK)
+		}
+		post()
+		s.Kick()
+		got := make([]store.Record, 0, want)
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var r store.Record
+			if err := json.Unmarshal([]byte(data), &r); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, r)
+			if len(got) == want {
+				return got
+			}
+		}
+		t.Fatalf("stream %s ended with %d/%d records: %v", path, len(got), want, scanner.Err())
+		return nil
+	}
+
+	var wantPeer store.Record
+	peerGot := readStream(t, "/v1/stream?peer=s1", 1, func() {
+		testutil.Post(t, st, store.Record{Drive: "d1", Kind: kinds.Note, To: []string{"peer:other"}, Text: "ignore"})
+		wantPeer = testutil.Post(t, st, store.Record{Drive: "d2", Kind: kinds.Ask, To: []string{"peer:s1"}, Text: "wake"})
+	})
+	if peerGot[0].Seq != wantPeer.Seq || peerGot[0].Drive != "d2" || peerGot[0].Text != "wake" {
+		t.Fatalf("peer stream = %+v, want #%d", peerGot, wantPeer.Seq)
+	}
+
+	var wantLane, wantCross store.Record
+	boundGot := readStream(t, "/v1/stream?drive=d1&to=worker&peer=s1", 2, func() {
+		testutil.Post(t, st, store.Record{Drive: "d1", Kind: kinds.Note, To: []string{"other"}, Text: "ignore"})
+		wantLane = testutil.Post(t, st, store.Record{Drive: "d1", Kind: kinds.Go, To: []string{"worker"}, Text: "start"})
+		wantCross = testutil.Post(t, st, store.Record{Drive: "d2", Kind: kinds.Ask, To: []string{"peer:s1"}, Text: "direct"})
+	})
+	if boundGot[0].Seq != wantLane.Seq || boundGot[1].Seq != wantCross.Seq {
+		t.Fatalf("bound stream = %+v, want #%d and #%d", boundGot, wantLane.Seq, wantCross.Seq)
+	}
+}
