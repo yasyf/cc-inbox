@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,5 +137,44 @@ func TestUntilStoredCancellationReleasesWorkerImmediately(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("UntilStored blocked past cancellation")
+	}
+}
+
+func TestLateStdinPathDoesNotSpoolUnsent(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CCI_HOME", home)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "session-1")
+	if _, err := run(t, "post", "--drive", "d1", "--lane", "root", "--kind", "note", "--text", "opens the store"); err != nil {
+		t.Fatal(err)
+	}
+	const patience = 150 * time.Millisecond
+	t.Cleanup(cli.SetPostPatience(patience))
+
+	pr, pw := io.Pipe()
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		time.Sleep(2 * patience)
+		_, _ = io.WriteString(pw, "late text\n")
+		_ = pw.Close()
+	}()
+	defer func() {
+		_ = pr.Close()
+		<-written
+	}()
+
+	root := cli.NewRootCmd()
+	root.SetIn(pr)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"post", "--drive", "d1", "--lane", "lane-a", "--kind", "note", "--path", "-"})
+	err := root.ExecuteContext(t.Context())
+
+	var down *cli.BusDown
+	if !errors.As(err, &down) || down.Path != "" || !strings.Contains(err.Error(), "--path -") {
+		t.Fatalf("late --path - = %v; want BusDown with empty Path from --path -", err)
+	}
+	if kept, _ := filepath.Glob(filepath.Join(home, "unsent", "*")); len(kept) != 0 {
+		t.Fatalf("unsent files after late --path - = %v; want none", kept)
 	}
 }
