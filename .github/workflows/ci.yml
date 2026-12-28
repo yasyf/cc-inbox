@@ -296,6 +296,8 @@ jobs:
           def is_inert(path):
               return (
                   path.endswith(".md")
+                  or path == "package.json"
+                  or path.startswith("pi/")
                   or path.startswith("plugin/")
                   or path.startswith(".claude/")
                   or path.startswith(".github/workflows/")
@@ -403,6 +405,9 @@ jobs:
           go-version-file: go.mod
           cache: true
       - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - name: Validate native workflow contracts
         run: |
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12 "$RUNNER_TEMP"
@@ -444,6 +449,10 @@ jobs:
         run: uv run --python 3.13 --script plugin/capt-hook/hooks/tests/test_pack.py
       - name: capt-hook pack inline tests
         run: uvx capt-hook pack test plugin
+      - name: Pi package manifest, tests, and LOC budget
+        run: |
+          jq -e '.pi.extensions == ["./pi/extensions/cci.ts"]' package.json
+          node --test pi/test/*.test.ts
 
   provisioning-candidate:
     name: Prepublication Darwin arm64 provisioning candidate
