@@ -552,7 +552,7 @@ and `cci announce --lane` bind or move it.
 | `--lane-ref <lane>` | Repeat to populate `refs.lanes`, the lanes the record is about. `--lane` identifies the writer. |
 | `--path <file>`, `--ccn <id>`, `--url <URL>`, `--board <URL>` | Set `refs.path`, `refs.ccn`, `refs.url`, and `refs.board`. `refs.path` is stored as an absolute path. `--path -` reads the body from stdin; `-`, `/dev/stdin`, a process substitution, and any other path that is not a regular file are copied to a file under `blobs/`, and `refs.path` names that copy. An empty body is refused. Without a text argument or `--text`, the file's first line, clipped to 400 characters, becomes the text. `cci post` stores that line as written, with no clock or `{at}` replaced, so the record's text equals the file's first line. |
 | `--env <environment>` | Repeat to populate `fields.envs`. |
-| `--mode <mode>` | Set `fields.mode`: `platy`, `cli`, `manual`, or `walker`. |
+| `--mode <mode>` | Set `fields.mode`, for example `cli`, `manual`, or `walker`. |
 | `--outcome <outcome>` | Set `fields.outcome`: `passed`, `failed`, `pending`, or `cancelled`. |
 | `--commit <sha>` | Set `fields.commit` to the full commit SHA. |
 | `--head <pr>=[<was>..]<sha>[ <note>]` | On a `head` record, repeat to set one `fields.attrs` entry per pull request, `head:<pr>` = `[<was>..]<sha>[ <note>]`, naming its commit, the head it replaced, and a note. Every PR joins `refs.prs`, so `cci tail --pr` finds the record, and the text opens with `HEAD <n> PRs: #<pr> <short sha>, ...` (`HEAD #<pr> <short sha>` for one), followed by the given text after a colon. Refused with `--commit` or on any other kind. |

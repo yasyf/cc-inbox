@@ -124,7 +124,7 @@ the text, so open the file with a one-line summary. `--path -` reads the body
 from stdin, and cci copies stdin, `/dev/stdin`, and other pipes to a file under
 `$CCI_HOME/blobs` so the record keeps the body.
 
-Structured fields use repeatable `--env`, `--mode` (`platy`, `cli`, `manual`,
+Structured fields use repeatable `--env`, `--mode` (e.g. `cli`, `manual`,
 `walker`), `--outcome` (`passed`, `failed`, `pending`, `cancelled`), `--commit`,
 `--census` JSON, and `--count name=integer`. Census carries `n`, `denominator`,
 `head`, `drift`, and `stacks_clean`. PRs, builds, and deploy stacks live in refs.

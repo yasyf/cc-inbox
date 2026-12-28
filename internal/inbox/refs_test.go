@@ -79,7 +79,8 @@ func TestStackRefsAreValidated(t *testing.T) {
 			t.Errorf("stack %q: err = %v", bad, err)
 		}
 	}
-	if _, _, err := st.Post(context.Background(), store.Record{Drive: "d", Lane: "l", Kind: kinds.Applied, Text: "x", Fields: store.Fields{Mode: "robot"}}, 0); err == nil || !strings.Contains(err.Error(), "mode") {
-		t.Errorf("bad mode accepted: %v", err)
+	rec, _, err := st.Post(context.Background(), store.Record{Drive: "d", Lane: "l", Kind: kinds.Applied, Text: "x", Fields: store.Fields{Mode: "robot"}}, 0)
+	if err != nil || rec.Fields.Mode != "robot" {
+		t.Errorf("custom mode = (%q, %v), want %q", rec.Fields.Mode, err, "robot")
 	}
 }
