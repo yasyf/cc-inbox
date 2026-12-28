@@ -35,7 +35,7 @@ func TestEnsureRouterRegistersOncePerWritableNamedNode(t *testing.T) {
 			name:   "read-only paired mesh skips router",
 			join:   true,
 			tier:   e2e.TierPaired,
-			member: "yasyf",
+			member: "alice",
 		},
 		{
 			name:   "unnamed writable mesh skips router",
@@ -47,7 +47,7 @@ func TestEnsureRouterRegistersOncePerWritableNamedNode(t *testing.T) {
 			name:      "named writable mesh registers router once",
 			join:      true,
 			tier:      e2e.TierOwner,
-			member:    "yasyf",
+			member:    "alice",
 			wantAlias: RouterAlias,
 		},
 	}
@@ -131,7 +131,7 @@ func TestRouterRestartsAfterExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := relaytest.NewServer(t)
-	srv.AddMemberNamed(id, e2e.TierOwner, "yasyf")
+	srv.AddMemberNamed(id, e2e.TierOwner, "alice")
 	n, err := relay.Open(st.HomeDir(), st, id, relay.Config{URL: srv.URL, Mesh: relay.DefaultMesh, Tier: e2e.TierOwner})
 	if err != nil {
 		t.Fatal(err)

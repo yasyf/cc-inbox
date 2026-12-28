@@ -826,16 +826,12 @@ func Validate(r Record) error {
 }
 
 var (
-	modes          = []string{"platy", "cli", "manual", "walker"}
 	outcomes       = []string{"passed", "failed", "pending", "cancelled"}
 	kindOutcomes   = map[kinds.Kind][]string{kinds.Release: {"held", "converged", "applied"}}
 	sourceOutcomes = []kinds.Kind{kinds.Github, kinds.Queue, kinds.Ejected}
 )
 
 func validateFields(k kinds.Kind, f Fields) error {
-	if f.Mode != "" && !slices.Contains(modes, f.Mode) {
-		return fmt.Errorf("mode %q is not one of %s", f.Mode, strings.Join(modes, ", "))
-	}
 	if f.Outcome == "" || slices.Contains(sourceOutcomes, k) {
 		return nil
 	}

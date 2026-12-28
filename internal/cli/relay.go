@@ -289,7 +289,7 @@ func newRelayFoundCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "found",
-		Short: "Found a relay mesh as its first owner with the STS proof `ci cci-relay prove` prints, then join it",
+		Short: "Found a relay mesh as its first owner with a caller-supplied JSON proof, then join it",
 		Args:  cobra.NoArgs,
 		RunE: withNode(func(cmd *cobra.Command, home string, st *store.Store, self node.Node, _ []string) error {
 			raw, err := readProof(cmd, proof)
@@ -311,7 +311,7 @@ func newRelayFoundCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.URL, "url", "", "relay base URL")
 	cmd.Flags().StringVar(&cfg.Mesh, "mesh", relay.DefaultMesh, "mesh to found")
 	cmd.Flags().StringSliceVar(&cfg.Routes, "route", nil, "drives this mesh carries (exact or trailing *); a mesh without routes carries every other drive")
-	cmd.Flags().StringVar(&proof, "proof", "", "file holding the output of `ci cci-relay prove --mesh <mesh> --pub <this node's public_key>`, or - for stdin")
+	cmd.Flags().StringVar(&proof, "proof", "", "file holding the caller-supplied JSON proof, or - for stdin")
 	cmd.Flags().StringVar(&name, "name", "", "this node's name in the relay's directory (default: the hostname)")
 	_ = cmd.MarkFlagRequired("url")
 	_ = cmd.MarkFlagRequired("proof")

@@ -85,15 +85,15 @@ func TestFoundJoinsAsOwnerAndEnrollsAServiceThatReadsTheGroupKey(t *testing.T) {
 	}
 
 	svc := newPeer(t)
-	allow, err := pairing.ParseAllow("page:*|oncall.say", "platy")
+	allow, err := pairing.ParseAllow("page:*|oncall.say", "deployer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := pairing.EnrollOptions{Pub: svc.id.PublicKey(), Tier: node.TierService, Allow: allow, Name: "platy"}
+	opts := pairing.EnrollOptions{Pub: svc.id.PublicKey(), Tier: node.TierService, Allow: allow, Name: "deployer"}
 	if _, err := pairing.Enroll(context.Background(), founder.home(), founder.st, founder.id, c, consent, opts, &bytes.Buffer{}); err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
-	want := []string{"cci", "mesh", "enroll", svc.id.Fingerprint(), "service", "platy|page:*|oncall.say"}
+	want := []string{"cci", "mesh", "enroll", svc.id.Fingerprint(), "service", "deployer|page:*|oncall.say"}
 	if len(consent.asks) != 1 || !slices.Equal(consent.asks[0].Argv, want) {
 		t.Fatalf("Touch ID asks = %+v, want argv %q", consent.asks, want)
 	}
@@ -138,11 +138,11 @@ func TestAnEnrolledServiceIsAdmittedByEveryOtherOwner(t *testing.T) {
 	owners := newOwners(t, srv, 2)
 	a, b := owners[0], owners[1]
 	svc := newPeer(t)
-	allow, err := pairing.ParseAllow("page:*|oncall.say", "platy")
+	allow, err := pairing.ParseAllow("page:*|oncall.say", "deployer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := pairing.EnrollOptions{Pub: svc.id.PublicKey(), Tier: node.TierService, Allow: allow, Name: "platy"}
+	opts := pairing.EnrollOptions{Pub: svc.id.PublicKey(), Tier: node.TierService, Allow: allow, Name: "deployer"}
 	if _, err := pairing.Enroll(context.Background(), a.home(), a.st, a.id, cfg(t, a), newConsent(t, srv), opts, &bytes.Buffer{}); err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}

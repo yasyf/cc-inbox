@@ -3,18 +3,17 @@
 ## Bind a session to a drive
 
 Use the task's drive and lane names. Pass `--drive` for a one-off call (it binds
-nothing) or bind the current Claude Code session. Keep its existing
-`CLAUDE_CODE_SESSION_ID`; subagents share their parent's value and add
-`CCI_AGENT_ID` to it, so each subagent or teammate binds, claims and reads as
-its own thread. A Codex lane has no `CLAUDE_CODE_SESSION_ID`; its
-`CODEX_THREAD_ID` is the session, so `cci drive use` or `cci announce --drive
-<drive> --lane <lane>` binds it and later `post`, `tail` and `watch` calls
-resolve the drive without `--drive`. A session another session starts to post
-for it, such as a drive handler's own `claude --bg` session, carries
-`CCI_PARENT_SESSION` set to the starting session's id: its posts bind no lane,
-so it posts as the lanes its parent holds without being refused as their second
-binder. Each `cci drive use` sets the session's cursor to the selected drive's
-latest record, including when rebinding the same drive. An empty drive starts at
+nothing) or bind the current session. Keep the harness's session id environment
+variable intact (`CCI_SESSION_ID`, or the host's native session variable such as
+`PI_SESSION_ID` or `CODEX_THREAD_ID`); subagents share their parent's value and
+add `CCI_AGENT_ID` to it, so each subagent or teammate binds, claims and reads
+as its own thread. Once `cci drive use` or `cci announce --drive <drive> --lane
+<lane>` binds the session, later `post`, `tail` and `watch` calls resolve the
+drive without `--drive`. A helper session another session starts to post for it
+carries `CCI_PARENT_SESSION` set to the starting session's id: its posts bind no
+lane, so it posts as the lanes its parent holds without being refused as their
+second binder. Each `cci drive use` sets the session's cursor to the selected
+drive's latest record, including when rebinding the same drive. An empty drive starts at
 sequence 0. A root binding also enables owner-prompt capture through the plugin,
 and `cci drive use --clear` drops the session's drive binding so later commands
 derive their drive again:
@@ -70,10 +69,10 @@ stops.
 Readers name a writer by the stem it holds, so the name in a line is the one to
 address; a writer that no longer holds its stem keeps its number.
 Address a numbered lane by its stem, the name without its trailing `-<n>`:
-`--to signal-valkey` reaches the stem's newest live lane, the one whose first
+`--to cache-worker` reaches the stem's newest live lane, the one whose first
 post, thread binding or spawn record came last, or the successor a stand-down
-named. A running `signal-valkey-2` still reads what is addressed to it by name.
-`cci post` stores `--to signal-valkey-2` as `--to signal-valkey` whenever the stem
+named. A running `cache-worker-2` still reads what is addressed to it by name.
+`cci post` stores `--to cache-worker-2` as `--to cache-worker` whenever the stem
 reaches that same lane, so the record follows the stem to whichever lane holds it
 next; a stand-down or an `--owned-by` decide keeps the lane it is about.
 Once it stands down, that mail reaches the successor it named, else the stem's
@@ -105,8 +104,8 @@ never binds or rebinds a session, for any lane. When an unbound windowed thread
 posts or closes with `--drive <drive> --lane <lane>` for a lane other than
 `root` or `owner`, cci prints a one-line hint on stderr (and appends a `hint:`
 line to MCP `post` and `close` results) naming the command that binds this
-caller: `cci subscribe --drive <drive> --reader <lane>` in a Claude Code window,
-or `cci announce --drive <drive> --lane <lane>` in a subagent or Codex window. A
+caller: `cci subscribe --drive <drive> --reader <lane>` in a channel-enabled window,
+or `cci announce --drive <drive> --lane <lane>` in a subagent or other harness window. A
 session already bound to a drive is still refused any other `--drive`; reach a
 lane in another drive with `--to <lane>@<drive>`.
 

@@ -5,10 +5,10 @@ APPLIED merge-walker (10:25 PM PT) root GO 9:46 item 5 (#30374 K aliases)
 - landing-sweep-15 (10:18 PM PT) REGISTERED #30427 (ship-2147-fix): runner queue, first
 applied-from-pulumi OPENED #30431 (10:23 PM PT) release: read published versions from Pulumi state
 R1081 (3:36 PM PT) orca-desk: launch exec-pending-333-fix NOW sol xhigh brief=/x/fix-brief.md
-22:16 OUTCOME msg_27ab68e4bfed hsbc-sanddb-2147-fix: worker_done succeeded dispatch=ctx_65c99a29432f
-hsbc-bring-up: READY 18:13Z #29952 green + approved at 264975f3f5
-## P65 (root, 12:28Z real clock) ALL GREEN does not wait on AIG artifact-storage
-artifact-storage is an AIG-proof setting, not a deploy target; AIG runs no sanddb pods.
+22:16 OUTCOME msg_27ab68e4bfed edge-db-2147-fix: worker_done succeeded dispatch=ctx_65c99a29432f
+edge-bring-up: READY 18:13Z #29952 green + approved at 264975f3f5
+## P65 (root, 12:28Z real clock) ALL GREEN does not wait on tenant-b artifact-storage
+artifact-storage is a tenant-b setting, not a deploy target; tenant-b runs no db pods.
 Every deploy target row is in.
 
 a stray line with no shape

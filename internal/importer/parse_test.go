@@ -37,9 +37,9 @@ func TestParseShapes(t *testing.T) {
 		{"landing-sweep-15", kinds.State, "#30427 (ship-2147-fix): runner queue, first", 30427, "22:18", ""},
 		{"applied-from-pulumi", kinds.Opened, "#30431 release: read published versions from Pulumi state", 30431, "22:23", ""},
 		{"root", kinds.Go, "R1081 (3:36 PM PT) orca-desk: launch exec-pending-333-fix NOW sol xhigh brief=/x/fix-brief.md", 0, "15:36", "orca-desk"},
-		{"hsbc-sanddb-2147-fix", kinds.Report, "msg_27ab68e4bfed hsbc-sanddb-2147-fix: worker_done succeeded dispatch=ctx_65c99a29432f", 0, "22:16", ""},
-		{"hsbc-bring-up", kinds.Ready, "18:13Z #29952 green + approved at 264975f3f5", 29952, "18:13Z", ""},
-		{"root", kinds.Note, "P65 ALL GREEN does not wait on AIG artifact-storage artifact-storage is an AIG-proof setting, not a deploy target; AIG runs no sanddb pods. Every deploy target row is in.", 0, "12:28Z", ""},
+		{"edge-db-2147-fix", kinds.Report, "msg_27ab68e4bfed edge-db-2147-fix: worker_done succeeded dispatch=ctx_65c99a29432f", 0, "22:16", ""},
+		{"edge-bring-up", kinds.Ready, "18:13Z #29952 green + approved at 264975f3f5", 29952, "18:13Z", ""},
+		{"root", kinds.Note, "P65 ALL GREEN does not wait on tenant-b artifact-storage artifact-storage is a tenant-b setting, not a deploy target; tenant-b runs no db pods. Every deploy target row is in.", 0, "12:28Z", ""},
 		{"deploy-go", kinds.Note, "a stray line with no shape", 0, "", ""},
 	}
 	if len(entries) != len(tests) {
@@ -72,12 +72,12 @@ func firstPR(e importer.Entry) int {
 }
 
 func TestParseExtractsRefs(t *testing.T) {
-	entries, err := importer.Parse(strings.NewReader("APPLIED merge-walker (10:25 PM PT) dns/tnt-usw2-26qmqm1 and api/plat-usw2-prod at 3c5c016fbd, #30374 and #30375, release https://buildkite.com/forge/release/builds/1253 . infra/lib is a path\n"), "deploy-go")
+	entries, err := importer.Parse(strings.NewReader("APPLIED merge-walker (10:25 PM PT) dns/app-usw2-tenant2 and api/core-usw2-prod at 3c5c016fbd, #30374 and #30375, release https://buildkite.com/acme/release/builds/1253 . infra/lib is a path\n"), "deploy-go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := entries[0]
-	if fmt.Sprint(e.Stacks) != "[dns/tnt-usw2-26qmqm1 api/plat-usw2-prod]" || fmt.Sprint(e.PRs) != "[30374 30375]" || fmt.Sprint(e.Builds) != "[https://buildkite.com/forge/release/builds/1253]" {
+	if fmt.Sprint(e.Stacks) != "[dns/app-usw2-tenant2 api/core-usw2-prod]" || fmt.Sprint(e.PRs) != "[30374 30375]" || fmt.Sprint(e.Builds) != "[https://buildkite.com/acme/release/builds/1253]" {
 		t.Fatalf("refs = stacks %v prs %v builds %v", e.Stacks, e.PRs, e.Builds)
 	}
 }
@@ -125,16 +125,16 @@ func TestParseNamesTheWritingLane(t *testing.T) {
 		{"MECHANISM test-slow-41463 (1:45 AM PT) IaC check release-pr-check: #30518's env-spec yaml edits reach all 289 stacks", "test-slow-41463", kinds.Mechanism, "01:45", "IaC check release-pr-check: #30518's env-spec yaml edits reach all 289 stacks"},
 		{"OPENED release-simplify-3 (1:42 AM PT) #30541 6fa7fefac1 merge-now release: use stack grants for local state access", "release-simplify-3", kinds.Opened, "01:42", "#30541 6fa7fefac1 merge-now release: use stack grants for local state access"},
 		{"READY (9:27 PM PT) tenant-parity-retro-2: #30378 43b022becd J green + approved, landable", "tenant-parity-retro-2", kinds.Ready, "21:27", "#30378 43b022becd J green + approved, landable"},
-		{"R (1:06 AM PT) hsbc-routing-revert FIX-LIVE: plat api rollouts restarted 1:00-1:02 AM", "hsbc-routing-revert", kinds.FixLive, "01:06", "R plat api rollouts restarted 1:00-1:02 AM"},
-		{"OPENED (9:5x PM PT) platy-ux-promises-3: #30414 release: Fix Platy release messages", "platy-ux-promises-3", kinds.Opened, "21:50", "#30414 release: Fix Platy release messages"},
+		{"R (1:06 AM PT) edge-routing-revert FIX-LIVE: core api rollouts restarted 1:00-1:02 AM", "edge-routing-revert", kinds.FixLive, "01:06", "R core api rollouts restarted 1:00-1:02 AM"},
+		{"OPENED (9:5x PM PT) deployer-ux-promises-3: #30414 release: Fix Deployer release messages", "deployer-ux-promises-3", kinds.Opened, "21:50", "#30414 release: Fix Deployer release messages"},
 		{"OWNER (1:33 AM PT) tailscale: live policy file delivered", "root", kinds.Owner, "01:33", "tailscale: live policy file delivered"},
 		{"GO (root, 1:33 AM PT) alerts-api-fix: ship #30541", "root", kinds.Go, "01:33", "alerts-api-fix: ship #30541"},
-		{"R (1:52 AM PT) hsbc-routing-revert STOOD DOWN: #30525 landed 01f0eb41bc", "hsbc-routing-revert", kinds.Note, "01:52", "R STOOD DOWN: #30525 landed 01f0eb41bc"},
+		{"R (1:52 AM PT) edge-routing-revert STOOD DOWN: #30525 landed 01f0eb41bc", "edge-routing-revert", kinds.Note, "01:52", "R STOOD DOWN: #30525 landed 01f0eb41bc"},
 		{"1:43 AM PT tailnet-policy-29377: MECHANISM #29377 row now owns the whole tailnet policy", "tailnet-policy-29377", kinds.Mechanism, "01:43", "#29377 row now owns the whole tailnet policy"},
 		{"1:11 AM PT FIX-LIVE alerts-api-0024-fix: root hand promote 12:58", "alerts-api-0024-fix", kinds.FixLive, "01:11", "root hand promote 12:58"},
-		{"1:20 AM PT sandsql-handoff-0027 LANDED #30524 c53452e03c45", "sandsql-handoff-0027", kinds.Landed, "01:20", "#30524 c53452e03c45"},
+		{"1:20 AM PT storage-handoff-0027 LANDED #30524 c53452e03c45", "storage-handoff-0027", kinds.Landed, "01:20", "#30524 c53452e03c45"},
 		{"12:28 AM PT EVIDENCE alerts-api-0024-evidence -> alerts-api-0024-fix: #1351 applies passed", "alerts-api-0024-evidence", kinds.Evidence, "00:28", "-> alerts-api-0024-fix: #1351 applies passed"},
-		{"OPENED 9:49 PM PT rules-nudge-hook: yasyf/captain-hook#306 general: rules_nudge", "rules-nudge-hook", kinds.Opened, "21:49", "yasyf/captain-hook#306 general: rules_nudge"},
+		{"OPENED 9:49 PM PT rules-nudge-hook: acme/hooks#306 general: rules_nudge", "rules-nudge-hook", kinds.Opened, "21:49", "acme/hooks#306 general: rules_nudge"},
 		{"1:33 AM PT OWNER tailscale: live policy file delivered", "root", kinds.Owner, "01:33", "tailscale: live policy file delivered"},
 	}
 	for _, tt := range tests {
@@ -187,8 +187,8 @@ func TestParseFilesRunnerEventsUnderTheRunner(t *testing.T) {
 		kind              kinds.Kind
 	}{
 		{"01:38 STALE-MAIL stale:msg_d665a83f50f6 alerts-api-0024-fix: msg_d665a83f50f6 unread by a completed dispatch", "runner", "alerts-api-0024-fix", kinds.Note},
-		{"01:41 RECLAIM reclaim:ctx_c575b3459b82 runner: 1 settled dispatch(es) still hold their terminal: sandsql-handoff-0027-fix=ctx_c575b3459b82:term_47717eed", "runner", "sandsql-handoff-0027-fix", kinds.Note},
-		{"00:34 LAUNCHED R1089 hsbc-routing-revert: dispatch ctx_9ac9b5ebe8a0 terminal term_6ba9da32", "runner", "hsbc-routing-revert", kinds.Note},
+		{"01:41 RECLAIM reclaim:ctx_c575b3459b82 runner: 1 settled dispatch(es) still hold their terminal: storage-handoff-0027-fix=ctx_c575b3459b82:term_47717eed", "runner", "storage-handoff-0027-fix", kinds.Note},
+		{"00:34 LAUNCHED R1089 edge-routing-revert: dispatch ctx_9ac9b5ebe8a0 terminal term_6ba9da32", "runner", "edge-routing-revert", kinds.Note},
 		{"01:33 OUTCOME msg_ed92a2d3755c alerts-api-0024-fix: worker_done succeeded dispatch=ctx_699ec468f4a1", "alerts-api-0024-fix", "", kinds.Report},
 		{"17:47 QUEUED sprawl-retro: #29607 enqueued via stack-enqueue", "sprawl-retro", "", kinds.Note},
 	}

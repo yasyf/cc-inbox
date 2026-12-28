@@ -16,9 +16,9 @@ func TestCompactDropsWhatTheLineAlreadyCarries(t *testing.T) {
 		Seq: 308532, Drive: "d", Lane: "progress-desk-2", Kind: "evidence", At: at, Re: 308500, Resolves: 308400, AlsoResolves: []int64{308401},
 		To:   []string{"root", "drive-watchdog@d"},
 		Text: "9:05 PM progress-desk-2: It waits on the change below it.  Owner: devbox-explore-7.",
-		Refs: store.Refs{PRs: []store.PR{{Repo: "Forge-AI/monorepo", Number: 47663}, {Number: 12}}, Path: "/home/me/.cc-inbox/blobs/ab.txt"},
+		Refs: store.Refs{PRs: []store.PR{{Repo: "acme/app", Number: 47663}, {Number: 12}}, Path: "/home/me/.cc-inbox/blobs/ab.txt"},
 	}
-	want := "308532 evidence progress-desk-2>root,drive-watchdog ^308500 x308400 x308401 monorepo#47663 #12 + It waits on the change below it. Owner: devbox-explore-7."
+	want := "308532 evidence progress-desk-2>root,drive-watchdog ^308500 x308400 x308401 app#47663 #12 + It waits on the change below it. Owner: devbox-explore-7."
 	if got := render.Compact(r, 0); got != want {
 		t.Errorf("Compact = %q\nwant      %q", got, want)
 	}

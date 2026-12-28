@@ -2,28 +2,28 @@
 
 ## Find and reach a sibling session
 
-Every Claude Code session on this machine is a peer in one machine-wide
+Every agent session on this machine is a peer in one machine-wide
 registry, whatever its drive or worktree. `cci who` lists the live ones, one
-line each, ending with the address `SendMessage` accepts:
+line each, ending with its peer socket address when the host provides one:
 
 ```bash
 cci who
 cci who --session 06923255
-cci who --worktree /Users/me/.orca/workspaces/monorepo/monorepo/sole
-cci who --branch yasyf/eng-1062-ssql-bucket --role root
-cci who --repo Forge-AI/monorepo --tag release
-cci who -q sandsql --json
+cci who --worktree /work/app/main
+cci who --branch alice/fix-42 --role root
+cci who --repo acme/app --tag release
+cci who -q storage --json
 ```
 
 ```text
-sole-51 root drive=release-v3 branch=main wt=/Users/me/.orca/workspaces/monorepo/monorepo/sole busy 6m "api release" #release session=900424b6 -> uds:/tmp/cc-socks/29348.sock
+worker-51 root drive=release-v3 branch=main wt=/work/app/main busy 6m "api release" #release session=900424b6 -> uds:/tmp/cc-socks/29348.sock
 ```
 
 `--session` takes the id or its prefix, the form agents cite. `--name` takes
-the name `ListAgents` prints, which changes when a session resumes.
+the session's host-assigned name, which changes when a session resumes.
 `--worktree` matches the worktree or cwd. `--repo` matches the `owner/name`
-slug, or the git common dir. Pass the trailing `uds:` address to `SendMessage`; subagents
-can run `cci who` even though they lack `ListAgents`. Without `--all`, a
+slug, or the git common dir. Pass the trailing `uds:` address when your host
+supports direct peer messaging; subagents can run `cci who` too. Without `--all`, a
 session whose process has ended is hidden; with it, the line reads
 `gone, last seen <time>`. Unnarrowed, or with `--drive` alone, `cci who` folds
 subagents and workflow agents that hold no lane, sessions idle over an hour,
@@ -32,7 +32,7 @@ and daemons into one `+N more` line; any other flag turns the fold off.
 Announce what this session is doing so the lines above carry it:
 
 ```bash
-cci announce --desc "sandsql replica bake" --tag release --tag sandsql
+cci announce --desc "storage replica bake" --tag release --tag storage
 cci announce --lane root --drive demo   # this thread is the drive's coordinator
 ```
 
@@ -51,7 +51,7 @@ announce it on its first tool call under its session and the harness's
 `SubagentStop`. Its line cites it as `session=<session>/<agent name>`, and
 `peer:<session>/<agent id or name>` addresses it; a bare `peer:<session>`
 is the root thread. Its own `cci` calls carry `CCI_AGENT_ID`, the payload's
-`agent_id` exported into each of its Bash commands, so its claims, lane
+`agent_id` exported into each of its shell commands, so its claims, lane
 binding and default cursor are its own. Without `CCI_AGENT_ID` a command
 acts as the root thread.
 
@@ -70,9 +70,9 @@ with the updated `--tag` list whenever the daemon's lane set changes, or pass
 `--tag=` to clear it. `--role daemon` keeps the row out of unnarrowed `cci who`
 and workspace session adoption; `cci who --role daemon` lists it.
 
-## Message a running Workflow agent
+## Message a running workflow agent
 
-A Workflow tool agent is named by its label and announced with role
+A workflow subagent is named by its label and announced with role
 `workflow`. It never runs `cci subscribe`: a subagent bound to no lane gets
 every record addressed to its peer address in its next tool result. From the
 root, `peer:<label>` reaches one of the root's own agents, a live one before
@@ -84,8 +84,8 @@ cci post --lane root --kind go --to peer:apply:box-and-capture "stop after this 
 ```
 
 When two live agents share a label, the post fails and names both; address
-one by its agent id. Never `SendMessage` a running workflow agent by its id:
-that resumes a second copy instead of reaching the live one.
+one by its agent id. Never resume a running workflow agent by its id with a
+host messaging tool: that starts a second copy instead of reaching the live one.
 
 Paste `cci me` into a handoff instead of a session name or a PR list:
 
@@ -105,8 +105,8 @@ from the record's kind. Add the rest by hand:
 cci claim --pr 34363 --rel opened
 cci claim --pr 34370 --rel watches
 cci claim --build 4860 --rel started
-cci claim --thread C0822AHFY3G/1759012345.678 --rel posted
-cci claim --issue ENG-1062 --branch yasyf/eng-1062-ssql-bucket
+cci claim --thread C0000000001/1759012345.678 --rel posted
+cci claim --issue ENG-42 --branch alice/fix-42
 cci claim --ref dispatch:ctx_6e8064160648 --rel runs
 ```
 
@@ -132,11 +132,11 @@ Ask `who` by artifact, and each match lists the claims that selected it:
 ```bash
 cci who --pr 34363
 cci who --build 4860 --rel started
-cci who --ref branch:yasyf/eng-1062-ssql-bucket
+cci who --ref branch:alice/fix-42
 ```
 
 ```text
-alewife-1a root drive=b577ef71 branch=yasyf/eng-1062-ssql-bucket wt=… busy 2m session=b577ef71 -> uds:/tmp/cc-socks/19022.sock
+worker-1a root drive=b577ef71 branch=alice/fix-42 wt=… busy 2m session=b577ef71 -> uds:/tmp/cc-socks/19022.sock
   opened pr:34363 2:14 PM (#36201)
   watches pr:34363 2:20 PM
 ```

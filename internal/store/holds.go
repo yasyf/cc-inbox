@@ -17,7 +17,7 @@ import (
 var generation = regexp.MustCompile(`^(.+)-\d+$`)
 
 // Stem is the alias a lane answers under: the lane without a trailing -<n>,
-// so signal-valkey-3 answers under signal-valkey, or the lane itself.
+// so cache-worker-3 answers under cache-worker, or the lane itself.
 func Stem(lane string) string {
 	if m := generation.FindStringSubmatch(lane); m != nil {
 		return m[1]

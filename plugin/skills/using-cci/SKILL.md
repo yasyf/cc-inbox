@@ -1,6 +1,6 @@
 ---
 name: using-cci
-description: Load when posting or reading drive records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; watching a drive with a Monitor; finding or reaching a local Claude Code or Cursor session, root, or worktree; or replacing markdown inbox appends or ephemeral cc-notes status with cci.
+description: Load when posting or reading drive records, inbox lines, lane status, GO lines, holds, asks, or blocked deploys; watching a drive; finding or reaching a local agent session, root, or worktree; or replacing markdown inbox appends or ephemeral cc-notes status with cci.
 ---
 
 # Using cci
@@ -15,25 +15,25 @@ A record is one typed line in a drive: a machine-wide `seq`, a `kind`, the writi
 
 `+` marks omitted text or a body; `read` or `cci show <seq>` prints the full record.
 
-Subscribed sessions receive records as `<channel source="plugin:cc-inbox:channel">` tags with `seq`, `kind`, and `lane` attributes and the compact line as body. `cci subscribe` refuses a window not launched with `--channels plugin:cc-inbox@cc-inbox` (checking job `respawnFlags` for `claude --bg` sessions) and stores no subscription; without that flag, wait with a Monitor over `cci watch`. To wait on one deploy stack applying, subscribe and run `cci claim --ref stack:<project>/<env> --wake` instead of polling. A `batch` tag groups batch-kind records (for a `root`, `done` by default) at most every five minutes within ~3 KB, ending in `+N more` naming the `cci tail` command for the rest. A `skipped` tag counts pre-start records addressed to you without replaying them; read them with `inbox` or the named `cci tail`. Delivery is at-least-once, since a record's cursor moves only once your transcript shows its tag: skip any `seq` already handled.
+Subscribed sessions with a push channel receive records as `<channel source="plugin:cc-inbox:channel">` tags with `seq`, `kind`, and `lane` attributes and the compact line as body; without a push channel, read with `cci tail` or follow with `cci watch` (see [reference/channel.md](reference/channel.md)). To wait on one deploy stack applying, subscribe and run `cci claim --ref stack:<project>/<env> --wake` instead of polling. A `batch` tag groups batch-kind records (for a `root`, `done` by default) at most every five minutes within ~3 KB, ending in `+N more` naming the `cci tail` command for the rest. A `skipped` tag counts pre-start records addressed to you without replaying them; read them with `cci tail` or the `inbox` tool. Delivery is at-least-once: skip any `seq` already handled.
 
 ## Read your mail
 
-Prefer `cci` MCP tools (`post`, `read`, `inbox`, `find`, `close`, `who`, `digest`; prefixed `mcp__plugin_cc-inbox_cci__*` in Claude Code) over Bash when available.
+Use the `cci` CLI (`cci tail`, `cci show`, `cci grep`, `cci digest`, `cci state`, `cci who`) or, when your host exposes them, the `cci` MCP tools (`post`, `read`, `inbox`, `find`, `close`, `who`, `digest`).
 
-- `inbox` returns records since your last `inbox` call: yours arrive whole, subscribed broadcasts truncate at 160 characters. Call `inbox` after a `skipped` tag.
-- `read` prints each given `seq` once (line then body) within a byte budget.
+- `cci tail` (or MCP `inbox`) returns records since your cursor; `cci tail --to <lane> --mail` from the bound thread reads its mail through the hook's cursor once per record.
+- `cci show <seq>` (or MCP `read`) prints each given `seq` once (line then body) within a byte budget.
 - Without a subscription, records to your lane arrive as hook context after your next tool call, led once each by open `ask` records you owe; `cci tail --open` prints all of them.
 - Act on any `stopped`, `hold`, or `owner` record addressed to you before your next edit.
-- In Bash, `cci tail --to <lane> --mail` from the bound thread reads its mail through the hook's cursor once per record. Check `cci state` for the latest `head`, `contract`, and `state` per lane and topic before asking a lane for its head or status.
+- Check `cci state` for the latest `head`, `contract`, and `state` per lane and topic before asking a lane for its head or status.
 
 ## Post, answer and close
 
-The MCP `post` tool takes `kind`, `text`, `to`, `re`, `resolves`, `pr`, `topic`, `attrs`, `body` or `path`, and more (21 fields) without shell quoting; `records` posts a batch. `post`, `close`, and `inbox` default `lane` to the thread's bound lane, subscription, or `root`, and derive `drive` when omitted. For flags the tool lacks (`--owned-by`, `--stack`, `--target`), run `cci post` in Bash.
+Run `cci post --kind <kind> [--to <lane>] [--re <seq>] [--resolves <seq>] [--pr <pr>] [--topic <topic>] [--attr k=v] [--path <file>] "<text>"` (or `--batch <file.json>` for a batch), or call the MCP `post` tool when available. Both default `lane` to the thread's bound lane, subscription, or `root`, and derive `drive` when omitted.
 
-Post one record per event. Set `to` for recipients, `to: owner` when an action needs the owner, or omit `to` to broadcast. Text over 400 characters spills to a file, keeping 400 characters and the path; use `body` for long content. Never type clock times; write `{at}` so `cci` substitutes the record's timestamp. Name earlier records by `seq`, never time.
+Post one record per event. Set `--to` for recipients, `--to owner` when an action needs the owner, or omit `--to` to broadcast. Text over 400 characters spills to a file, keeping 400 characters and the path; use `--path` or `body` for long content. Never type clock times; write `{at}` so `cci` substitutes the record's timestamp. Name earlier records by `seq`, never time.
 
-Reply with `re: <seq>`. Close `ask`, `decide`, `blocker`, `blocked`, `defect`, `hold`, or `incident` with `resolves: <seq>` (accepts multiple). The `close` tool posts one record closing all given `seq` numbers, addressed to their writers, as `answer`, `withdraw`, `lift`, `go`, `unblock`, or `fix-live`; `withdraw` also takes back a record that opens nothing, such as your own `report`.
+Reply with `--re <seq>`. Close `ask`, `decide`, `blocker`, `blocked`, `defect`, `hold`, or `incident` with `--resolves <seq>` (repeatable). Use `cci post --kind answer|withdraw|lift|go|unblock|fix-live` (or the MCP `close` tool) to close records; `withdraw` also takes back a record that opens nothing, such as your own `report`.
 
 Exit 75 from `cci post` means the bus is down and nothing was stored; never treat it as sent. Exit 76 means another live thread holds the lane and nothing was stored; stop.
 
@@ -45,7 +45,7 @@ A launched lane's turn ends only on a typed record: `done`, `stopped`, `stand-do
 - `ask` (to a lane or `owner`): question; open until `answer`, `go`, or `withdraw`.
 - `answer`: closes `ask`, `decide` or `blocker`; needs `re`, `topic`, or `resolves`.
 - `done`: finished work; also closes `defect` or `blocker`.
-- `blocked`: waiting. Name the wake event with `pr`, target, `lane_ref`, or `card-` id in text; to wait on your own monitor or clock, set attr `until=<span>` such as `45m`.
+- `blocked`: waiting. Name the wake event with `pr`, target, `lane_ref`, or `card-` id in text; to wait on your own watch or clock, set attr `until=<span>` such as `45m`.
 - `hold` / `lift`: `hold` stops the exact PRs in `pr`; `lift` with `re` closes it.
 - `go`: permission; closes a matching `ask` or `decide`.
 - `head`: on every push, full commit SHA with PR or branch as `topic`.

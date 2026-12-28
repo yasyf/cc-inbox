@@ -80,7 +80,7 @@ func (g registry) reach(name string) store.Reach {
 
 func TestStem(t *testing.T) {
 	for _, tt := range []struct{ lane, want string }{
-		{"signal-valkey-3", "signal-valkey"},
+		{"cache-worker-3", "cache-worker"},
 		{"fidelity-desk-21", "fidelity-desk"},
 		{"fidelity-desk", "fidelity-desk"},
 		{"p8a-step7", "p8a-step7"},

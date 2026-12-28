@@ -1823,7 +1823,7 @@ func TestAnIdleSessionThatNeverHearsATagPostsDisconnectToCommunicatorAndRoot(t *
 		t.Fatal(err)
 	}
 	sent := startLedger(t, st, sub)
-	rec := testutil.Post(t, st, store.Record{Lane: "platy", Kind: kinds.Report, To: []string{"chain-unheld-staging"}, Text: "ready"})
+	rec := testutil.Post(t, st, store.Record{Lane: "deployer", Kind: kinds.Report, To: []string{"chain-unheld-staging"}, Text: "ready"})
 	tag := <-sent
 
 	clock.Advance(deafAfter - time.Second)
@@ -2038,7 +2038,7 @@ func TestAPeerMailChannelWakesOnClaimedArtifactsWithoutSubscribe(t *testing.T) {
 		}
 	}
 	for _, c := range []store.Claim{
-		{Session: "s1", Rel: "watches", Kind: "stack", Key: "sandsql/plat-usw2-staging"},
+		{Session: "s1", Rel: "watches", Kind: "stack", Key: "storage/core-usw2-staging"},
 		{Session: "s1", Rel: "started", Kind: "build", Key: "20001"},
 		{Session: "s1", Rel: "owns", Kind: "pr", Key: "o/r#42"},
 	} {
@@ -2048,18 +2048,18 @@ func TestAPeerMailChannelWakesOnClaimedArtifactsWithoutSubscribe(t *testing.T) {
 	}
 	testutil.Post(t, st, store.Record{Drive: "d", Lane: "api", Kind: kinds.State, Text: "unrelated broadcast"})
 	testutil.Post(t, st, store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "other stack applied",
-		Refs:   store.Refs{Stacks: []string{"other/plat-usw2-staging"}},
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: "other stack applied",
+		Refs:   store.Refs{Stacks: []string{"other/core-usw2-staging"}},
 		Fields: store.Fields{Outcome: "applied"},
 	})
 	arrives(testutil.Post(t, st, store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "sandsql applied",
-		Refs:   store.Refs{Stacks: []string{"sandsql/plat-usw2-staging"}},
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: "storage applied",
+		Refs:   store.Refs{Stacks: []string{"storage/core-usw2-staging"}},
 		Fields: store.Fields{Outcome: "applied"},
 	}))
 	arrives(testutil.Post(t, st, store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "build converged",
-		Refs:   store.Refs{Builds: []string{"https://buildkite.com/forge/release/builds/20001"}},
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: "build converged",
+		Refs:   store.Refs{Builds: []string{"https://buildkite.com/acme/release/builds/20001"}},
 		Fields: store.Fields{Outcome: "converged"},
 	}))
 	arrives(testutil.Post(t, st, store.Record{

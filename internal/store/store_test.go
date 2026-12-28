@@ -59,7 +59,7 @@ func TestPostValidation(t *testing.T) {
 	}
 	for _, r := range []store.Record{
 		{Drive: "d", Lane: "l", Kind: kinds.Hold, Text: "hold the queue"},
-		{Drive: "d", Lane: "l", Kind: kinds.Hold, Topic: "#39489", Text: "hold #39489", Refs: store.Refs{PRs: []store.PR{{Repo: "Forge-AI/monorepo", Number: 39489}}}},
+		{Drive: "d", Lane: "l", Kind: kinds.Hold, Topic: "#39489", Text: "hold #39489", Refs: store.Refs{PRs: []store.PR{{Repo: "acme/app", Number: 39489}}}},
 		{Drive: "d", Lane: "l", Kind: kinds.Hold, Text: "hold #1 behind the test PR #2", Refs: store.Refs{PRs: []store.PR{{Number: 1}}}},
 		{Drive: "d", Lane: "l", Kind: kinds.Note, Text: "watching #39489"},
 		{Drive: "d", Lane: "l", Kind: kinds.Blocker, Text: "waits on #89603 and #7"},
@@ -297,7 +297,7 @@ func TestOpenItems(t *testing.T) {
 	ask := post(t, st, store.Record{Kind: kinds.Ask, Text: "which bucket?"})
 	decide := post(t, st, store.Record{Kind: kinds.Decide, Text: "A or B", Topic: "#30427"})
 	hold := post(t, st, store.Record{Kind: kinds.Hold, Text: "hold the queue", Topic: "#30431", Refs: store.Refs{PRs: []store.PR{{Number: 30431}}}})
-	incident := post(t, st, store.Record{Kind: kinds.Incident, Text: "sanddb down", Topic: "hsbc-2147"})
+	incident := post(t, st, store.Record{Kind: kinds.Incident, Text: "db down", Topic: "edge-2147"})
 	imported := []store.Ingestion{{Record: store.Record{Drive: "d", Lane: "runner", Kind: kinds.Decide, At: st.Now(), Text: "imported question", Source: "import:/inbox/runner.md"}, LineHash: "h1"}}
 	if _, err := st.IngestAll(ctx, imported); err != nil {
 		t.Fatal(err)
@@ -480,17 +480,17 @@ func TestUnbindClearsDriveRootLaneAndInferredRole(t *testing.T) {
 func TestDeploymentRefsCloseOnlyMatchingLaterBlocks(t *testing.T) {
 	st, c := open(t)
 	ctx := context.Background()
-	hold := post(t, st, store.Record{Kind: kinds.Hold, Text: "native hold", Refs: store.Refs{Stacks: []string{"api/plat-usw2-prod"}}})
-	post(t, st, store.Record{Kind: kinds.FixLive, Text: "fix live on the held stack", Refs: store.Refs{Stacks: []string{"api/plat-usw2-prod"}}})
+	hold := post(t, st, store.Record{Kind: kinds.Hold, Text: "native hold", Refs: store.Refs{Stacks: []string{"api/core-usw2-prod"}}})
+	post(t, st, store.Record{Kind: kinds.FixLive, Text: "fix live on the held stack", Refs: store.Refs{Stacks: []string{"api/core-usw2-prod"}}})
 	at := c.Now()
 	imported := func(kind kinds.Kind, minutes int, line string, refs store.Refs) store.Ingestion {
 		return store.Ingestion{Record: store.Record{Drive: "d", Lane: "walker", Kind: kind, At: at.Add(time.Duration(minutes) * time.Minute), Text: line, Refs: refs, Source: "import:/deploy-go.md"}, LineHash: line}
 	}
 	if _, err := st.IngestAll(ctx, []store.Ingestion{
-		imported(kinds.FixLive, -60, "fix for an earlier regression", store.Refs{Stacks: []string{"storage/tnt-usw2-buckets"}}),
-		imported(kinds.Defect, 0, "regression after that fix", store.Refs{Stacks: []string{"storage/tnt-usw2-buckets"}}),
-		imported(kinds.Defect, 1, "tenant a plan red", store.Refs{Stacks: []string{"api/tnt-usw2-aaaa"}, Targets: []string{"api"}}),
-		imported(kinds.FixLive, 2, "tenant b fixed", store.Refs{Stacks: []string{"api/tnt-usw2-bbbb"}, Targets: []string{"api"}}),
+		imported(kinds.FixLive, -60, "fix for an earlier regression", store.Refs{Stacks: []string{"storage/app-usw2-buckets"}}),
+		imported(kinds.Defect, 0, "regression after that fix", store.Refs{Stacks: []string{"storage/app-usw2-buckets"}}),
+		imported(kinds.Defect, 1, "tenant a plan red", store.Refs{Stacks: []string{"api/app-usw2-aaaa"}, Targets: []string{"api"}}),
+		imported(kinds.FixLive, 2, "tenant b fixed", store.Refs{Stacks: []string{"api/app-usw2-bbbb"}, Targets: []string{"api"}}),
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -17,10 +17,10 @@ import (
 func TestResolvesClosesDefectsAndBlockedStacks(t *testing.T) {
 	st, _ := testutil.Store(t)
 	ctx := context.Background()
-	stack := []string{"api/plat-usw2-prod"}
+	stack := []string{"api/core-usw2-prod"}
 	defect := testutil.Post(t, st, store.Record{Lane: "walker", Kind: kinds.Defect, Text: "wave cycle blocks every held release", Refs: store.Refs{Stacks: stack}})
-	blocked := testutil.Post(t, st, store.Record{Lane: "walker", Kind: kinds.Blocked, Text: "Platy cannot deploy api", Refs: store.Refs{Stacks: stack, Targets: []string{"api"}}, Re: defect.Seq})
-	testutil.Post(t, st, store.Record{Lane: "other", Kind: kinds.State, Text: "unrelated", Refs: store.Refs{Stacks: []string{"web/plat-usw2-prod"}}})
+	blocked := testutil.Post(t, st, store.Record{Lane: "walker", Kind: kinds.Blocked, Text: "Deployer cannot deploy api", Refs: store.Refs{Stacks: stack, Targets: []string{"api"}}, Re: defect.Seq})
+	testutil.Post(t, st, store.Record{Lane: "other", Kind: kinds.State, Text: "unrelated", Refs: store.Refs{Stacks: []string{"web/core-usw2-prod"}}})
 	fix := testutil.Post(t, st, store.Record{Lane: "wave-fix", Kind: kinds.Opened, Text: "break the cycle", Refs: store.Refs{PRs: []store.PR{{Number: 30440}}, Stacks: stack}, Resolves: defect.Seq})
 
 	open, err := st.OpenItems(ctx, "d")
@@ -30,7 +30,7 @@ func TestResolvesClosesDefectsAndBlockedStacks(t *testing.T) {
 	if len(open) != 1 || open[0].Seq != blocked.Seq {
 		t.Fatalf("open = %+v, want only the blocked record", open)
 	}
-	about, err := st.Query(ctx, store.Filter{Drive: "d", Stack: "api/plat-usw2-prod"})
+	about, err := st.Query(ctx, store.Filter{Drive: "d", Stack: "api/core-usw2-prod"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,10 +45,10 @@ func TestResolvesClosesDefectsAndBlockedStacks(t *testing.T) {
 		t.Fatalf("stack records = %v", got)
 	}
 	var out bytes.Buffer
-	if _, err := inbox.Tail(ctx, st, inbox.TailOptions{Filter: store.Filter{Drive: "d", Stack: "api/plat-usw2-prod"}}, &out); err != nil {
+	if _, err := inbox.Tail(ctx, st, inbox.TailOptions{Filter: store.Filter{Drive: "d", Stack: "api/core-usw2-prod"}}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), fmt.Sprintf("wave cycle blocks every held release stack:api/plat-usw2-prod [RE #%d] [RESOLVED #%d]", blocked.Seq, fix.Seq)) {
+	if !strings.Contains(out.String(), fmt.Sprintf("wave cycle blocks every held release stack:api/core-usw2-prod [RE #%d] [RESOLVED #%d]", blocked.Seq, fix.Seq)) {
 		t.Fatalf("tail = %s", out.String())
 	}
 	unblocked := testutil.Post(t, st, store.Record{Lane: "walker", Kind: kinds.Unblock, Re: blocked.Seq, Text: "api deploys again", Refs: store.Refs{Stacks: stack}})
@@ -79,7 +79,8 @@ func TestStackRefsAreValidated(t *testing.T) {
 			t.Errorf("stack %q: err = %v", bad, err)
 		}
 	}
-	if _, _, err := st.Post(context.Background(), store.Record{Drive: "d", Lane: "l", Kind: kinds.Applied, Text: "x", Fields: store.Fields{Mode: "robot"}}, 0); err == nil || !strings.Contains(err.Error(), "mode") {
-		t.Errorf("bad mode accepted: %v", err)
+	rec, _, err := st.Post(context.Background(), store.Record{Drive: "d", Lane: "l", Kind: kinds.Applied, Text: "x", Fields: store.Fields{Mode: "robot"}}, 0)
+	if err != nil || rec.Fields.Mode != "robot" {
+		t.Errorf("custom mode = (%q, %v), want %q", rec.Fields.Mode, err, "robot")
 	}
 }

@@ -269,10 +269,10 @@ Attach the stack and target to both the problem and the work addressing it.
 This keeps the dashboard's stack query useful as different lanes post updates:
 
 ```bash
-cci post --drive stack-demo --lane walker --kind defect --stack api/plat-usw2-prod --target api --text 'Wave cycle blocks this stack.'
-cci post --drive stack-demo --lane walker --kind blocked --stack api/plat-usw2-prod --target api --re 1 --text 'Platy cannot deploy this stack.'
-cci post --drive stack-demo --lane wave-fix --kind opened --pr 30440 --stack api/plat-usw2-prod --target api --resolves 1 --text 'Fix ready for review.'
-cci tail --drive stack-demo --stack api/plat-usw2-prod --since 0
+cci post --drive stack-demo --lane walker --kind defect --stack api/core-usw2-prod --target api --text 'Wave cycle blocks this stack.'
+cci post --drive stack-demo --lane walker --kind blocked --stack api/core-usw2-prod --target api --re 1 --text 'Deployer cannot deploy this stack.'
+cci post --drive stack-demo --lane wave-fix --kind opened --pr 30440 --stack api/core-usw2-prod --target api --resolves 1 --text 'Fix ready for review.'
+cci tail --drive stack-demo --stack api/core-usw2-prod --since 0
 ```
 
 ```text
@@ -280,16 +280,16 @@ cci tail --drive stack-demo --stack api/plat-usw2-prod --since 0
 #2
 #3
 @<time>
-1 defect walker stack:api/plat-usw2-prod target:api Wave cycle blocks this stack. [RE #2] [RESOLVED #3]
-2 blocked walker ^1 stack:api/plat-usw2-prod target:api Platy cannot deploy this stack.
-3 opened wave-fix x1 #30440 stack:api/plat-usw2-prod target:api Fix ready for review.
+1 defect walker stack:api/core-usw2-prod target:api Wave cycle blocks this stack. [RE #2] [RESOLVED #3]
+2 blocked walker ^1 stack:api/core-usw2-prod target:api Deployer cannot deploy this stack.
+3 opened wave-fix x1 #30440 stack:api/core-usw2-prod target:api Fix ready for review.
 ```
 
 The `opened` record explicitly resolves the defect. The deployment block stays
 open until a later record closes it. Once the stack can deploy, post:
 
 ```bash
-cci post --drive stack-demo --lane walker --kind unblock --stack api/plat-usw2-prod --target api --re 2 --text 'Platy can deploy this stack.'
+cci post --drive stack-demo --lane walker --kind unblock --stack api/core-usw2-prod --target api --re 2 --text 'Deployer can deploy this stack.'
 ```
 
 Add `--json` to the tail command to read each opener's computed `status`.
@@ -347,7 +347,7 @@ The daemon also imports new `<inbox>.md.archive/*.md` files with the inbox's
 drive and lane; direct archive imports default to the inbox name.
 
 Import extracts all matching PR references (`#30440` or `/pull/30440`), Buildkite
-build URLs, bare stack names such as `api/plat-usw2-prod`, and explicit
+build URLs, bare stack names such as `api/core-usw2-prod`, and explicit
 `stack:<project>/<env>` and `target:<name>` tokens. Repeated references appear
 once per record. PR numbers must have four to six digits. Bare stack names
 require region-shaped environments; ordinary paths such as `infra/lib` and
@@ -356,7 +356,7 @@ short environments such as `api/staging` are skipped. An explicit
 Use lowercase letters, digits, and hyphens in explicit names; projects and
 targets start with a letter, and environments start with a letter or digit.
 Labels such as `tunnel/T`, `k8s/T`, and box names do not supply a stack ref.
-Name the full stack, for example `stack:tunnel/tnt-usw2-1frg9c7`.
+Name the full stack, for example `stack:tunnel/app-usw2-tenant1`.
 
 In keyed runner lines (`HH:MM KIND <key> <lane>: ...`), a `msg_<id>` key
 keeps the worker as the lane. Other keys put the event under `runner` with
@@ -375,7 +375,7 @@ The relay admits its first owner only with proof that a release operator
 signed in. On an owner Mac that has run `cci node endorse`:
 
 ```bash
-ci cci-relay prove --mesh default --pub "$(cci node --json | jq -r .public_key)" \
+<produce proof JSON> \
   | cci relay found --url https://<relay URL> --proof -
 ```
 
@@ -385,7 +385,7 @@ that synckit already pins, or a scoped service key for CI, with Touch ID:
 
 ```bash
 cci relay enroll <node> --tier owner --endorsement <its endorsement.json>
-cci relay enroll --tier service --pub <base64 key> --allow 'page:*|oncall.say' --label platy
+cci relay enroll --tier service --pub <base64 key> --allow 'page:*|oncall.say' --label deployer
 ```
 
 The new member then runs `cci relay join --url https://<relay URL> --tier <tier> --owner <the enrolling owner's public key>`, so it trusts that owner's group-key wraps. Every other owner pins the new member from the relay's `peer.joined`, which carries the enrolling owner's signed grant; against a relay older than relay-api v3.5, pin a new service by hand with `cci relay join --service <its public key>`.
@@ -528,13 +528,13 @@ and `cci announce --lane` bind or move it.
 | `cci drive use` | Bind the current Claude Code session, or the Codex session named by `CODEX_THREAD_ID` when `CLAUDE_CODE_SESSION_ID` is unset, and reset its cursor to the drive's latest record in one transaction. `--root` enables owner-prompt capture. `--clear` removes the session's drive binding so later commands derive their drive again. |
 | `cci drive ls` | List drives by their most recent activity. |
 | `cci announce` | Register this session in the machine-wide peer registry with its role, worktree, branch, `origin` slug, description and tags. The `SessionStart` hook and `drive use` call it with an inferred role. `--lane <lane>` binds the thread to that lane over any lane a post without `--drive` gave it, so its hooks deliver and block for that lane alone. |
-| `cci me` | Print this session's registry line, ending with the `uds:` address `SendMessage` accepts. |
+| `cci me` | Print this session's registry line, including its `uds:` socket address when present. |
 | `cci node` | Print this machine's node id, key fingerprint, and Secure Enclave endorsement; `--json` adds the public key. `cci node endorse` signs the node key with the authkit Secure Enclave key, one Touch ID tap. |
 | `cci who` | List live peer sessions, joined with the Claude Code session registry under `~/.claude/sessions`. Subagents and teammates list as their own peers, and sessions replicated from other nodes via presence records list too with `user=<name>`, addressed as `peer:<user>/<session prefix or name>` or `peer:<node>/<session>`. Narrow with `--session <id or prefix>`, `--agent <id or name>`, `--origin <node prefix>`, where `-` selects this machine, `--name`, `--role`, `--drive`, `--lane`, `--tag`, `--repo`, `--worktree`, `--branch`, or `-q`, or by claim with `--pr`, `--build`, `--ref <kind>:<key>` and `--rel`; a match by claim lists the claims that selected it. Unnarrowed, or narrowed by `--drive` alone, it folds subagents and workflow agents that hold no lane, and sessions idle over an hour, into one closing `+N more` count line. `--all` includes ended sessions and lists every row; `--json` emits one object per peer. |
 | `cci pair` | Join an owner's mesh as a read-only node. Prints a one-time code and this node's fingerprint, then waits up to `--wait` (default 10 minutes) for an owner to accept. `--url` names the relay, `--mesh` the mesh (default `default`). On acceptance it pins the owners from the accepting owner's signed roster and prints that owner's fingerprint to compare with `cci node` there. |
 | `cci pair accept CODE` | Owner side. Shows the joining node's fingerprint, then asks for Touch ID through `synckitd consent request`, which prompts here or on another attended owner host. The sheet shows the code and the full fingerprint. `--tier service --allow '<drives>\|<kinds>' --label <name>` admits a scoped writer instead of a reader. |
 | `cci unpair NODE` | Owner side. Revokes a node, named by id or fingerprint prefix, through the relay, drops its pin here, and rotates the mesh's group key so it cannot read records written afterward. |
-| `cci relay found` | Found a relay mesh as its first owner. `--proof` names the output of `ci cci-relay prove`, or `-` for stdin; the node must carry its Secure Enclave endorsement. Then joins as owner. |
+| `cci relay found` | Found a relay mesh as its first owner. `--proof` names a file holding a caller-supplied JSON proof, or `-` for stdin; the node must carry its Secure Enclave endorsement. Then joins as owner. |
 | `cci relay enroll [NODE]` | Owner side. Admits an owner NODE pinned here, or with `--tier service --pub <key> --allow '<drives>\|<kinds>' --label <name>` a scoped writer, after Touch ID through `synckitd consent request`, and shares the current group key with it. `--endorsement` carries an owner's endorsement so it can approve pairings. |
 | `cci relay join` | Join a relay mesh: pin the relay key, open this node's queue, and fetch the group key. `--proof <file\|->` sends a caller-supplied proof to `POST /v1/join/proof`, pins the returned owners and service members from `/v1/members`, and waits up to `--wait` (default 2 minutes) for an online owner to wrap the group key on `/v1/keys`. |
 | `cci peers` | List the nodes this one trusts per mesh with tier, user label, and how each was admitted: `self`, `mesh`, `pair`, or `relay`. `--mesh` adds each joined relay's member directory, flagging nodes the relay lists that are not pinned here and tier mismatches. `--json` emits one object per node. |
@@ -552,11 +552,11 @@ and `cci announce --lane` bind or move it.
 | `--lane-ref <lane>` | Repeat to populate `refs.lanes`, the lanes the record is about. `--lane` identifies the writer. |
 | `--path <file>`, `--ccn <id>`, `--url <URL>`, `--board <URL>` | Set `refs.path`, `refs.ccn`, `refs.url`, and `refs.board`. `refs.path` is stored as an absolute path. `--path -` reads the body from stdin; `-`, `/dev/stdin`, a process substitution, and any other path that is not a regular file are copied to a file under `blobs/`, and `refs.path` names that copy. An empty body is refused. Without a text argument or `--text`, the file's first line, clipped to 400 characters, becomes the text. `cci post` stores that line as written, with no clock or `{at}` replaced, so the record's text equals the file's first line. |
 | `--env <environment>` | Repeat to populate `fields.envs`. |
-| `--mode <mode>` | Set `fields.mode`: `platy`, `cli`, `manual`, or `walker`. |
+| `--mode <mode>` | Set `fields.mode`, for example `cli`, `manual`, or `walker`. |
 | `--outcome <outcome>` | Set `fields.outcome`: `passed`, `failed`, `pending`, or `cancelled`. |
 | `--commit <sha>` | Set `fields.commit` to the full commit SHA. |
 | `--head <pr>=[<was>..]<sha>[ <note>]` | On a `head` record, repeat to set one `fields.attrs` entry per pull request, `head:<pr>` = `[<was>..]<sha>[ <note>]`, naming its commit, the head it replaced, and a note. Every PR joins `refs.prs`, so `cci tail --pr` finds the record, and the text opens with `HEAD <n> PRs: #<pr> <short sha>, ...` (`HEAD #<pr> <short sha>` for one), followed by the given text after a colon. Refused with `--commit` or on any other kind. |
-| `--census '<JSON>'` | Set `fields.census`, for example `{"n":232,"denominator":293,"head":"<sha>","drift":0,"stacks_clean":["api/plat-usw2-prod"]}`. |
+| `--census '<JSON>'` | Set `fields.census`, for example `{"n":232,"denominator":293,"head":"<sha>","drift":0,"stacks_clean":["api/core-usw2-prod"]}`. |
 | `--count <name>=<integer>` | Set entries in `fields.counts`, for example `--count deletes=0`. |
 | `--id <key>` | Set the record's idempotency key. A post whose key the drive already holds returns the stored record as a duplicate. |
 | `--attr <name>=<value>` | Repeat to populate `fields.attrs`, a map of strings. |
@@ -658,8 +658,8 @@ or `done`; `blocked` accepts `unblock`. Imported openers also accept
 
 When both records name stacks, at least one stack must match. When either
 names no stack, a shared target is enough. No matching topic or `--re` is
-needed. A fix on `api/tnt-usw2-bbbb` does not close a defect on
-`api/tnt-usw2-aaaa`, even when both name target `api`. Imports from older
+needed. A fix on `api/app-usw2-bbbb` does not close a defect on
+`api/app-usw2-aaaa`, even when both name target `api`. Imports from older
 archives cannot close newer regressions because closure compares recorded
 time.
 
@@ -756,13 +756,13 @@ The following record was captured from a post and indented for readability:
     "board": "https://example.com/board/release",
     "prs": [42, 43],
     "builds": ["https://example.com/build/42", "https://example.com/build/43"],
-    "stacks": ["api/plat-usw2-prod"],
+    "stacks": ["api/core-usw2-prod"],
     "targets": ["api"],
     "lanes": ["wave-fix", "walker"]
   },
   "fields": {
-    "envs": ["plat-usw2-prod", "plat-usw2-staging"],
-    "mode": "platy",
+    "envs": ["core-usw2-prod", "core-usw2-staging"],
+    "mode": "cli",
     "outcome": "passed",
     "commit": "0123456789abcdef0123456789abcdef01234567",
     "census": {
@@ -770,7 +770,7 @@ The following record was captured from a post and indented for readability:
       "denominator": 293,
       "head": "0123456789abcdef0123456789abcdef01234567",
       "drift": 0,
-      "stacks_clean": ["api/plat-usw2-prod"]
+      "stacks_clean": ["api/core-usw2-prod"]
     },
     "counts": {"checks": 3}
   },
@@ -827,7 +827,7 @@ to that lane regardless of `kind`, `lane`, or `topic` filters, plus other lanes'
 broadcasts that match those filters. The reader's own broadcasts are excluded,
 and so are the `owner` records the root's prompt hook wrote for readers `root` and `main`.
 Stack, target, and PR filters apply to every returned record and combine with
-AND. Query `/v1/records?drive=D&stack=api/plat-usw2-prod` to read a stack's
+AND. Query `/v1/records?drive=D&stack=api/core-usw2-prod` to read a stack's
 problems and the records addressing them, including whether each opener is closed.
 
 ### Daemon

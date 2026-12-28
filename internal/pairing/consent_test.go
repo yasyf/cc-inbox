@@ -14,7 +14,7 @@ func fakeSynckitd(t *testing.T, consentReply string) (Synckitd, string) {
 	t.Helper()
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args")
-	script := "#!/bin/sh\nif [ \"$1\" = host ]; then echo '{\"self\":\"yasyf@studio\",\"hosts\":[]}'; exit 0; fi\n" +
+	script := "#!/bin/sh\nif [ \"$1\" = host ]; then echo '{\"self\":\"alice@host-a\",\"hosts\":[]}'; exit 0; fi\n" +
 		"printf '%s\\n' \"$@\" > " + argsFile + "\necho '" + consentReply + "'\n"
 	bin := filepath.Join(dir, "synckitd")
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
@@ -24,7 +24,7 @@ func fakeSynckitd(t *testing.T, consentReply string) (Synckitd, string) {
 }
 
 func TestSynckitdApproveSendsTheArgvAndNonce(t *testing.T) {
-	s, argsFile := fakeSynckitd(t, `{"verdict":"approved","approved_by":"yasyf@studio","routed":false,"attestation":{"key_id":"kid","sig":"c2ln","signed_by":"yasyf@studio"}}`)
+	s, argsFile := fakeSynckitd(t, `{"verdict":"approved","approved_by":"alice@host-a","routed":false,"attestation":{"key_id":"kid","sig":"c2ln","signed_by":"alice@host-a"}}`)
 	argv := AcceptArgv("ABCDEFGH", "ff00")
 	att, err := s.Approve(context.Background(), Ask{Reason: "pair x", Subject: "cci-pair:ff00", Nonce: "bm9uY2U=", Argv: argv})
 	if err != nil {
@@ -48,13 +48,13 @@ func TestSynckitdApproveSendsTheArgvAndNonce(t *testing.T) {
 }
 
 func TestSynckitdRoutedApprovalCarriesTheRequestingHost(t *testing.T) {
-	s, _ := fakeSynckitd(t, `{"verdict":"approved","approved_by":"yasyf@forge","routed":true,"attestation":{"key_id":"kid","sig":"c2ln","signed_by":"yasyf@forge"}}`)
+	s, _ := fakeSynckitd(t, `{"verdict":"approved","approved_by":"alice@host-b","routed":true,"attestation":{"key_id":"kid","sig":"c2ln","signed_by":"alice@host-b"}}`)
 	att, err := s.Approve(context.Background(), Ask{Nonce: "bm9uY2U=", Argv: []string{"cci"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if att.RequestedFrom != "yasyf@studio" || att.SignedBy != "yasyf@forge" {
-		t.Fatalf("routed approval = %+v; want requested_from yasyf@studio, signed_by yasyf@forge", att)
+	if att.RequestedFrom != "alice@host-a" || att.SignedBy != "alice@host-b" {
+		t.Fatalf("routed approval = %+v; want requested_from alice@host-a, signed_by alice@host-b", att)
 	}
 }
 
@@ -75,9 +75,9 @@ func TestSynckitdVerdicts(t *testing.T) {
 }
 
 func TestSynckitdUnavailableSaysWhy(t *testing.T) {
-	s, _ := fakeSynckitd(t, `{"verdict":"unavailable","routed":true,"why":"no peer could approve consent: yasyf@forge unreachable"}`)
+	s, _ := fakeSynckitd(t, `{"verdict":"unavailable","routed":true,"why":"no peer could approve consent: alice@host-b unreachable"}`)
 	_, err := s.Approve(context.Background(), Ask{Argv: []string{"cci"}})
-	if want := "pairing: no attended owner host could show the Touch ID prompt: no peer could approve consent: yasyf@forge unreachable"; !errors.Is(err, ErrUnavailable) || err.Error() != want {
+	if want := "pairing: no attended owner host could show the Touch ID prompt: no peer could approve consent: alice@host-b unreachable"; !errors.Is(err, ErrUnavailable) || err.Error() != want {
 		t.Fatalf("err = %v; want %q", err, want)
 	}
 }

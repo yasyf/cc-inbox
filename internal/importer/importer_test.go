@@ -383,8 +383,8 @@ func TestImportedDeploymentBlocksStayOpenUntilClosedByRef(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "deploy-go.md")
 	write(t, path, strings.Join([]string{
-		"HOLD merge-walker (10:07 PM PT) stack:tunnel/tnt-usw2-1frg9c7 has 21 creates on HSBC",
-		"DEFECT merge-walker-r2 (10:08 PM PT) -> root: storage/tnt-usw2-buckets plans 22 creates",
+		"HOLD merge-walker (10:07 PM PT) stack:tunnel/app-usw2-tenant1 has 21 creates on tenant-a",
+		"DEFECT merge-walker-r2 (10:08 PM PT) -> root: storage/app-usw2-buckets plans 22 creates",
 		"DEFECT slack-release-sweep-8 (10:09 PM PT) target:api preview red on every plan",
 		"HOLD root (10:10 PM PT) names no deployment",
 	}, "\n")+"\n")
@@ -411,7 +411,7 @@ func TestImportedDeploymentBlocksStayOpenUntilClosedByRef(t *testing.T) {
 	if got := open(); got != "hold merge-walker,defect merge-walker-r2,defect slack-release-sweep-8" {
 		t.Fatalf("open = %s", got)
 	}
-	appendTo(t, path, "FIX-LIVE merge-walker-r2 (10:20 PM PT) storage/tnt-usw2-buckets import landed\nLIFT root (10:21 PM PT) stack:tunnel/tnt-usw2-1frg9c7 creates approved\n")
+	appendTo(t, path, "FIX-LIVE merge-walker-r2 (10:20 PM PT) storage/app-usw2-buckets import landed\nLIFT root (10:21 PM PT) stack:tunnel/app-usw2-tenant1 creates approved\n")
 	if got := open(); got != "defect slack-release-sweep-8" {
 		t.Fatalf("open after closers = %s", got)
 	}
@@ -422,7 +422,7 @@ func TestDigestNamesImportedHoldsNoRefCanClose(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "deploy-go.md")
 	write(t, path, strings.Join([]string{
-		"HOLD merge-walker (10:07 PM PT) stack:tunnel/tnt-usw2-1frg9c7 has 21 creates on HSBC",
+		"HOLD merge-walker (10:07 PM PT) stack:tunnel/app-usw2-tenant1 has 21 creates on tenant-a",
 		"HOLD reco-box-accounts (10:08 PM PT) tunnel/T apply waits on the box bake",
 		"HOLD reco-target (10:09 PM PT) reco-box-1 replace pending",
 	}, "\n")+"\n")

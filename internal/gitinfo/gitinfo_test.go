@@ -11,8 +11,8 @@ import (
 func TestSlug(t *testing.T) {
 	tests := []struct{ url, want string }{
 		{"git@github.com:yasyf/cc-inbox.git", "yasyf/cc-inbox"},
-		{"https://github.com/Forge-AI/monorepo.git", "Forge-AI/monorepo"},
-		{"https://github.com/Forge-AI/monorepo", "Forge-AI/monorepo"},
+		{"https://github.com/acme/app.git", "acme/app"},
+		{"https://github.com/acme/app", "acme/app"},
 		{"ssh://git@github.com/yasyf/cc-inbox.git", "yasyf/cc-inbox"},
 		{"/Users/me/bare.git", "/Users/me/bare"},
 	}

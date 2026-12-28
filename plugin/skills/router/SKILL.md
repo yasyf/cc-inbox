@@ -1,6 +1,6 @@
 ---
 name: router
-description: Route incoming peer:<user> cci messages on this node — answer directly when possible, forward to the live session owning the topic, or start a new channel-enabled Claude session in the matching checkout and hand the message over.
+description: Route incoming peer:<user> cci messages on this node — answer directly when possible, forward to the live session owning the topic, or start a new session in the matching checkout and hand the message over.
 ---
 
 # cci User Router
@@ -13,7 +13,7 @@ Stay unbound to any single drive: never run `cci subscribe` or `cci drive use`.
 
 For every incoming `<channel>` tag with sequence `<seq>`:
 
-1. **Read the full message if needed.** If the line ends with `+` or lacks details needed to route it, call the `read` tool (or `cci show <seq>`).
+1. **Read the full message if needed.** If the line ends with `+` or lacks details needed to route it, run `cci show <seq>` (or call the `read` tool).
 
 2. **Answer directly when you can.**
    Check `who` (`cci who --all`), `cci state`, `cci digest`, `cci tail`, `cci grep`, or read-only local checkout info when the question is about who is working on what, where something lives, or status already in records.
