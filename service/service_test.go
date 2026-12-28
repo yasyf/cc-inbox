@@ -82,13 +82,13 @@ func TestAReleaseReachesTheSessionThatClaimsItsBuild(t *testing.T) {
 	svc := serviceKey(t)
 	st, owner := relaytest.JoinOwner(t, srv, svc)
 	ctx := context.Background()
-	launcher := "https://buildkite.com/forge/release-launcher/builds/88"
+	launcher := "https://buildkite.com/acme/release-launcher/builds/88"
 	if _, err := st.Claim(ctx, store.Claim{Session: "starter", Rel: "started", Kind: "build", Key: launcher}); err != nil {
 		t.Fatal(err)
 	}
 	err := writer(srv, svc, owner.Identity.PublicKey()).Post(ctx, service.Record{
 		ID: "release:19053:converged", Drive: "release", Kind: "release", At: time.Now(), Text: "release 19053 converged",
-		Builds: []string{"https://buildkite.com/forge/release/builds/19053", launcher}, Outcome: "converged",
+		Builds: []string{"https://buildkite.com/acme/release/builds/19053", launcher}, Outcome: "converged",
 	})
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -112,12 +112,12 @@ func TestAReleaseReachesTheSessionThatClaimsItsStack(t *testing.T) {
 	svc := serviceKey(t)
 	st, owner := relaytest.JoinOwner(t, srv, svc)
 	ctx := context.Background()
-	stack := "sandsql/plat-usw2-staging"
+	stack := "storage/core-usw2-staging"
 	if _, err := st.Claim(ctx, store.Claim{Session: "waiter", Rel: "watches", Kind: "stack", Key: stack}); err != nil {
 		t.Fatal(err)
 	}
 	err := writer(srv, svc, owner.Identity.PublicKey()).Post(ctx, service.Record{
-		ID: "release:19053:sandsql", Drive: "release", Kind: "release", At: time.Now(), Text: stack + " applied",
+		ID: "release:19053:storage", Drive: "release", Kind: "release", At: time.Now(), Text: stack + " applied",
 		Stacks: []string{stack}, Outcome: "applied",
 	})
 	if err != nil {

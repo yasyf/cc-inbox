@@ -1450,23 +1450,23 @@ func TestPostAndTailTakeQualifiedPRs(t *testing.T) {
 	if _, err := run(t, "drive", "use", "release-v3", "--root"); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := run(t, "post", "--lane", "fde", "--kind", "opened", "--pr", "Forge-FDE/iris-chime#243", "--pr", "https://github.com/Forge-AI/monorepo/pull/35198/files", "--pr", "30431", "--text", "chime fix"); err != nil || out != "#1\n" {
+	if out, err := run(t, "post", "--lane", "worker", "--kind", "opened", "--pr", "acme/service#243", "--pr", "https://github.com/acme/app/pull/35198/files", "--pr", "30431", "--text", "service fix"); err != nil || out != "#1\n" {
 		t.Fatalf("post = %q, %v", out, err)
 	}
 	out, err := run(t, "tail", "--since", "0")
-	if err != nil || !strings.Contains(out, "1 opened fde iris-chime#243 monorepo#35198 #30431 chime fix") {
+	if err != nil || !strings.Contains(out, "1 opened worker service#243 app#35198 #30431 service fix") {
 		t.Fatalf("tail = %q, %v", out, err)
 	}
-	for _, pr := range []string{"Forge-FDE/iris-chime#243", "https://github.com/Forge-FDE/iris-chime/pull/243", "30431", "243"} {
-		if out, err := run(t, "tail", "--since", "0", "--pr", pr); err != nil || len(recordLines(out)) != 1 || !strings.Contains(out, "chime fix") {
+	for _, pr := range []string{"acme/service#243", "https://github.com/acme/service/pull/243", "30431", "243"} {
+		if out, err := run(t, "tail", "--since", "0", "--pr", pr); err != nil || len(recordLines(out)) != 1 || !strings.Contains(out, "service fix") {
 			t.Fatalf("tail --pr %s = %q, %v", pr, out, err)
 		}
 	}
-	if out, err := run(t, "tail", "--since", "0", "--pr", "24"); err != nil || strings.Contains(out, "chime fix") {
+	if out, err := run(t, "tail", "--since", "0", "--pr", "24"); err != nil || strings.Contains(out, "service fix") {
 		t.Fatalf("tail --pr 24 = %q, %v", out, err)
 	}
-	if _, err := run(t, "post", "--lane", "fde", "--kind", "opened", "--pr", "iris-chime#243", "--text", "x"); err == nil || !strings.Contains(err.Error(), "owner/repo#N") {
-		t.Fatalf("post --pr iris-chime#243: %v", err)
+	if _, err := run(t, "post", "--lane", "worker", "--kind", "opened", "--pr", "service#243", "--text", "x"); err == nil || !strings.Contains(err.Error(), "owner/repo#N") {
+		t.Fatalf("post --pr service#243: %v", err)
 	}
 }
 

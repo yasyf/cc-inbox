@@ -81,7 +81,7 @@ func TestAnOpenHoldALandingNodeReadsCarriesTheNumberTheMacResolvesToTheSameHold(
 	testutil.Post(t, landing, store.Record{Lane: "desk-runner", Kind: kinds.Note, Text: "landing pass 1"})
 	testutil.Post(t, landing, store.Record{Lane: "desk-runner", Kind: kinds.Note, Text: "landing pass 2"})
 	testutil.Post(t, mac, store.Record{Lane: "register-seed", Kind: kinds.Note, Text: "a register row"})
-	hold := testutil.Post(t, mac, store.Record{Lane: "root", Kind: kinds.Hold, Text: "hold #48034 until its reader is live", To: []string{"root"}, Refs: store.Refs{PRs: []store.PR{{Repo: "Forge-AI/monorepo", Number: 48034}}}})
+	hold := testutil.Post(t, mac, store.Record{Lane: "root", Kind: kinds.Hold, Text: "hold #48034 until its reader is live", To: []string{"root"}, Refs: store.Refs{PRs: []store.PR{{Repo: "acme/app", Number: 48034}}}})
 	rows, err := mac.Export(ctx, mac.Self(), 0, 0)
 	if err != nil {
 		t.Fatal(err)

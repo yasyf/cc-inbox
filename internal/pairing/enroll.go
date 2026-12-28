@@ -48,7 +48,7 @@ func Found(ctx context.Context, home string, st *store.Store, self node.Node, cf
 		return errors.New("pairing: founding a mesh needs this node's Secure Enclave endorsement; run cci node endorse first")
 	}
 	if !json.Valid(proof) {
-		return errors.New("pairing: the caller proof is not JSON; pass the output of ci cci-relay prove")
+		return errors.New("pairing: the caller proof is not JSON")
 	}
 	cfg.Tier = e2e.TierOwner
 	c := relay.Client{Config: cfg, Identity: self}

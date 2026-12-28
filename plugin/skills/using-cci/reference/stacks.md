@@ -5,7 +5,7 @@
 Every `defect`, `matrix`, `hold`, `go`, or `opened` record about a stack carries
 `--stack <project>/<env>`, `--target <name>`, or both. Attach them to related records
 too, so a stack or target query finds both the problem and the work addressing it.
-`--stack` names a deploy stack, such as `api/plat-usw2-prod`. Use repeated `--pr`
+`--stack` names a deploy stack, such as `api/core-usw2-prod`. Use repeated `--pr`
 flags for pull requests; `opened` and `landed` require at least one. A `hold`
 holds exactly the pull requests its `--pr` flags name, because merge-queue
 guards read the hold's pull requests, never its prose. Give `--pr` only for each
@@ -34,11 +34,11 @@ subscribe once and claim the stack:
 
 ```bash
 cci subscribe --drive demo --reader walker
-cci claim --ref stack:api/plat-usw2-staging --wake
+cci claim --ref stack:api/core-usw2-staging --wake
 ```
 
 Every `release` record on the `release` drive whose stack refs include
-`api/plat-usw2-staging` (including outcome `applied`) then wakes the session
+`api/core-usw2-staging` (including outcome `applied`) then wakes the session
 over its channel, so it can end its turn without polling. Unaddressed `applied`
 release records stay off `--kind release` and `--follow release=release`
 broadcasts so they do not wake unrelated subscribers, while `cci tail`,
@@ -49,15 +49,15 @@ broadcasts so they do not wake unrelated subscribers, while `cci tail`,
 For a new drive:
 
 ```bash
-cci post --drive demo --lane walker --kind blocked --stack api/plat-usw2-prod --target api --text 'Platy cannot deploy: wave cycle.'
-cci post --drive demo --lane root --kind ask --to owner --topic rollout --stack api/plat-usw2-prod --text 'Approve the repair?'
+cci post --drive demo --lane walker --kind blocked --stack api/core-usw2-prod --target api --text 'Deployer cannot deploy: wave cycle.'
+cci post --drive demo --lane root --kind ask --to owner --topic rollout --stack api/core-usw2-prod --text 'Approve the repair?'
 ```
 
 Use the returned sequence number when the stack can deploy again. If the block
 above returned `#1`, close it with:
 
 ```bash
-cci post --drive demo --lane walker --kind unblock --re 1 --stack api/plat-usw2-prod --target api --text 'Platy can deploy this stack.'
+cci post --drive demo --lane walker --kind unblock --re 1 --stack api/core-usw2-prod --target api --text 'Deployer can deploy this stack.'
 ```
 
 ## Import markdown inboxes
@@ -68,12 +68,12 @@ deduplicates lines within the drive. After a parser version change, the next
 import or daemon refresh reparses consumed lines and updates matching records
 without changing their stored timestamps or restoring compacted records. Import
 output includes the number reparsed. It extracts PRs, Buildkite build URLs,
-bare stack names with region-shaped environments such as `api/plat-usw2-prod`,
+bare stack names with region-shaped environments such as `api/core-usw2-prod`,
 and explicit `stack:<project>/<env>` and `target:<name>` tokens. Explicit names
 use lowercase letters, digits, and hyphens; projects and targets start with a
 letter, and environments start with a letter or digit. `stack:api/staging`
 works without a region-shaped environment. Labels such as `tunnel/T`, `k8s/T`,
-and box names supply no stack ref; write `stack:tunnel/tnt-usw2-1frg9c7`.
+and box names supply no stack ref; write `stack:tunnel/app-usw2-tenant1`.
 The daemon refreshes registered imports every second, importing later appends
 and new `<inbox>.md.archive/*.md` files
 with the inbox's drive and lane; direct archive imports default to the inbox
@@ -87,7 +87,7 @@ includes imported openers with a stack or target ref. Imported `hold`, `defect`,
 sections and the dashboard's blocked view. Imported openers without either
 ref remain untracked.
 
-A fix on `api/tnt-usw2-bbbb` leaves a defect on `api/tnt-usw2-aaaa` open even
+A fix on `api/app-usw2-bbbb` leaves a defect on `api/app-usw2-aaaa` open even
 when both name target `api`. Imports from older archives cannot close newer
 regressions because closure compares recorded time. Compaction folds old
 records into daily counts and preserves tracked open items.

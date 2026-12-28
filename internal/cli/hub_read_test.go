@@ -279,7 +279,7 @@ func TestAReplyToARecordOlderThanTheReplicaArrivesWithItsTarget(t *testing.T) {
 }
 
 var keptLocalThread = []store.Record{
-	{Lane: "supervisor", Kind: kinds.Kind("lr.escalation"), Text: "green and ungraded", To: []string{"root"}, Body: []byte(`{"subject":"Forge-AI/monorepo#50699","cause":"green and ungraded"}`)},
+	{Lane: "supervisor", Kind: kinds.Kind("lr.escalation"), Text: "green and ungraded", To: []string{"root"}, Body: []byte(`{"subject":"acme/app#50699","cause":"green and ungraded"}`)},
 	{Lane: "root", Kind: kinds.Decide, Text: "grade #50699 now", Re: 1},
 	{Lane: "fidelity-desk", Kind: kinds.Review, Text: "fidelity: ok 72ff491", Topic: "50699", Re: 2},
 }

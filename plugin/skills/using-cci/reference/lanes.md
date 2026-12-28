@@ -70,10 +70,10 @@ stops.
 Readers name a writer by the stem it holds, so the name in a line is the one to
 address; a writer that no longer holds its stem keeps its number.
 Address a numbered lane by its stem, the name without its trailing `-<n>`:
-`--to signal-valkey` reaches the stem's newest live lane, the one whose first
+`--to cache-worker` reaches the stem's newest live lane, the one whose first
 post, thread binding or spawn record came last, or the successor a stand-down
-named. A running `signal-valkey-2` still reads what is addressed to it by name.
-`cci post` stores `--to signal-valkey-2` as `--to signal-valkey` whenever the stem
+named. A running `cache-worker-2` still reads what is addressed to it by name.
+`cci post` stores `--to cache-worker-2` as `--to cache-worker` whenever the stem
 reaches that same lane, so the record follows the stem to whichever lane holds it
 next; a stand-down or an `--owned-by` decide keeps the lane it is about.
 Once it stands down, that mail reaches the successor it named, else the stem's

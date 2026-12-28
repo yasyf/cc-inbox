@@ -125,7 +125,7 @@ stays off.
 A build or stack the session claims brings each `release` record on the
 `release` drive that names it, whatever its outcome: `held`, `converged`,
 `applied`, `failed` or `cancelled`. `cci claim --build 19053 --rel started`,
-`--build https://buildkite.com/forge/release/builds/19053`, and
+`--build https://buildkite.com/acme/release/builds/19053`, and
 `cci claim --ref stack:<project>/<env> --wake` (or `--stack <project>/<env>
 --wake`) all route matching `release` records to the session's channel, so a
 lane waiting on a release or one stack applying claims it and ends its turn

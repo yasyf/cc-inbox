@@ -21,9 +21,9 @@ func TestClaimsExplicitAndDerived(t *testing.T) {
 	if err := st.BindLane(ctx, store.PeerKey{Session: "lane-1"}, "d", "api", clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	opened := testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Opened, Text: "fix", Refs: store.Refs{PRs: []store.PR{{Number: 34363}}, Builds: []string{"https://buildkite.com/forge/ci/builds/4860"}}})
+	opened := testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Opened, Text: "fix", Refs: store.Refs{PRs: []store.PR{{Number: 34363}}, Builds: []string{"https://buildkite.com/acme/ci/builds/4860"}}})
 	clock.Advance(time.Minute)
-	testutil.Post(t, st, store.Record{Lane: "api", Kind: kinds.State, Text: "deploying", Refs: store.Refs{Stacks: []string{"api/plat-usw2-prod"}, Targets: []string{"api"}}})
+	testutil.Post(t, st, store.Record{Lane: "api", Kind: kinds.State, Text: "deploying", Refs: store.Refs{Stacks: []string{"api/core-usw2-prod"}, Targets: []string{"api"}}})
 	testutil.Post(t, st, store.Record{Lane: "nobody", Kind: kinds.Opened, Text: "orphan", Refs: store.Refs{PRs: []store.PR{{Number: 1}}}})
 	clock.Advance(time.Minute)
 	if _, err := st.Claim(ctx, store.Claim{Session: "lane-1", Rel: "watches", Kind: "pr", Key: "34363"}); err != nil {
@@ -42,8 +42,8 @@ func TestClaimsExplicitAndDerived(t *testing.T) {
 		want []want
 	}{
 		{"by pr, newest first", store.ClaimFilter{Kind: "pr", Key: "34363"}, []want{{"lane-1", "watches", "pr", "34363", "claim"}, {"root-1", "opened", "pr", "34363", "#1"}}},
-		{"by build number against a URL", store.ClaimFilter{Kind: "build", Key: "4860"}, []want{{"root-1", "opened", "build", "https://buildkite.com/forge/ci/builds/4860", "#1"}}},
-		{"by stack", store.ClaimFilter{Kind: "stack", Key: "api/plat-usw2-prod"}, []want{{"lane-1", "mentioned", "stack", "api/plat-usw2-prod", "#2"}}},
+		{"by build number against a URL", store.ClaimFilter{Kind: "build", Key: "4860"}, []want{{"root-1", "opened", "build", "https://buildkite.com/acme/ci/builds/4860", "#1"}}},
+		{"by stack", store.ClaimFilter{Kind: "stack", Key: "api/core-usw2-prod"}, []want{{"lane-1", "mentioned", "stack", "api/core-usw2-prod", "#2"}}},
 		{"by rel", store.ClaimFilter{Rel: "owns"}, []want{{"root-1", "owns", "thread", "C1/1.2", "claim"}}},
 		{"by session", store.ClaimFilter{Sessions: []string{"lane-1"}, Kind: "target"}, []want{{"lane-1", "mentioned", "target", "api", "#2"}}},
 		{"unbound lane derives nothing", store.ClaimFilter{Kind: "pr", Key: "1"}, nil},
@@ -177,8 +177,8 @@ func TestClaimsMatchBareAndQualifiedPRs(t *testing.T) {
 	if err := st.BindLane(ctx, store.PeerKey{Session: "lane-1"}, "d", "api", clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	testutil.Post(t, st, store.Record{Lane: "api", Kind: kinds.Opened, Text: "qualified", Refs: store.Refs{PRs: []store.PR{{Repo: "Forge-AI/monorepo", Number: 43101}}}})
-	testutil.Post(t, st, store.Record{Lane: "api", Kind: kinds.Opened, Text: "other number", Refs: store.Refs{PRs: []store.PR{{Repo: "Forge-AI/monorepo", Number: 143101}}}})
+	testutil.Post(t, st, store.Record{Lane: "api", Kind: kinds.Opened, Text: "qualified", Refs: store.Refs{PRs: []store.PR{{Repo: "acme/app", Number: 43101}}}})
+	testutil.Post(t, st, store.Record{Lane: "api", Kind: kinds.Opened, Text: "other number", Refs: store.Refs{PRs: []store.PR{{Repo: "acme/app", Number: 143101}}}})
 	clock.Advance(time.Minute)
 	if _, err := st.Claim(ctx, store.Claim{Session: "lane-1", Rel: "watches", Kind: "pr", Key: "43101"}); err != nil {
 		t.Fatal(err)
@@ -191,9 +191,9 @@ func TestClaimsMatchBareAndQualifiedPRs(t *testing.T) {
 		key  string
 		want []string
 	}{
-		{"43101", []string{"reviews yasyf/cc-inbox#43101", "watches 43101", "opened Forge-AI/monorepo#43101"}},
-		{"Forge-AI/monorepo#43101", []string{"watches 43101", "opened Forge-AI/monorepo#43101"}},
-		{"143101", []string{"opened Forge-AI/monorepo#143101"}},
+		{"43101", []string{"reviews yasyf/cc-inbox#43101", "watches 43101", "opened acme/app#43101"}},
+		{"acme/app#43101", []string{"watches 43101", "opened acme/app#43101"}},
+		{"143101", []string{"opened acme/app#143101"}},
 	} {
 		got, err := st.Claims(ctx, store.ClaimFilter{Kind: "pr", Key: tt.key})
 		if err != nil {
@@ -248,17 +248,17 @@ func TestASessionHearsWhatHappensToThePullRequestsAndBuildsItClaims(t *testing.T
 	github("check", "pending", "abc123")
 	github("check", "success", "fff999")
 	release := func(outcome string, builds ...string) int64 {
-		return relay(store.Row{Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "release " + outcome, Refs: store.Refs{Builds: builds}, Fields: store.Fields{Outcome: outcome}})
+		return relay(store.Row{Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: "release " + outcome, Refs: store.Refs{Builds: builds}, Fields: store.Fields{Outcome: outcome}})
 	}
-	held := release("held", "https://buildkite.com/forge/release/builds/19053", "https://buildkite.com/forge/release-launcher/builds/88")
-	release("converged", "https://buildkite.com/forge/release/builds/190530")
-	converged := release("converged", "https://buildkite.com/forge/release/builds/19053")
+	held := release("held", "https://buildkite.com/acme/release/builds/19053", "https://buildkite.com/acme/release-launcher/builds/88")
+	release("converged", "https://buildkite.com/acme/release/builds/190530")
+	converged := release("converged", "https://buildkite.com/acme/release/builds/19053")
 	for _, c := range []store.Claim{
 		{Session: "repo", Rel: "opened", Kind: "pr", Key: "o/r#7"},
 		{Session: "bare", Rel: "landing", Kind: "pr", Key: "7"},
 		{Session: "other", Rel: "opened", Kind: "build", Key: "7"},
 		{Session: "number", Rel: "started", Kind: "build", Key: "19053"},
-		{Session: "url", Rel: "started", Kind: "build", Key: "https://buildkite.com/forge/release/builds/19053"},
+		{Session: "url", Rel: "started", Kind: "build", Key: "https://buildkite.com/acme/release/builds/19053"},
 	} {
 		if _, err := st.Claim(ctx, c); err != nil {
 			t.Fatal(err)
@@ -345,52 +345,52 @@ func TestAReleaseStackClaimAndQuietAppliedBroadcast(t *testing.T) {
 	post := func(r store.Record) int64 {
 		return testutil.Post(t, st, r).Seq
 	}
-	stack := "sandsql/plat-usw2-staging"
-	otherStack := "api/plat-usw2-prod"
+	stack := "storage/core-usw2-staging"
+	otherStack := "api/core-usw2-prod"
 	appliedStack := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: stack + " applied",
-		Refs:   store.Refs{Stacks: []string{stack}, Builds: []string{"https://buildkite.com/forge/release/builds/20001"}},
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: stack + " applied",
+		Refs:   store.Refs{Stacks: []string{stack}, Builds: []string{"https://buildkite.com/acme/release/builds/20001"}},
 		Fields: store.Fields{Outcome: "applied"},
 	})
 	appliedOther := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: otherStack + " applied",
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: otherStack + " applied",
 		Refs:   store.Refs{Stacks: []string{otherStack}},
 		Fields: store.Fields{Outcome: "applied"},
 	})
 	appliedToLane := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, To: []string{"watcher"}, Text: "direct applied",
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, To: []string{"watcher"}, Text: "direct applied",
 		Refs:   store.Refs{Stacks: []string{otherStack}},
 		Fields: store.Fields{Outcome: "applied"},
 	})
 	appliedToCrossDrive := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, To: []string{"follower@d"}, Text: "cross-drive applied",
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, To: []string{"follower@d"}, Text: "cross-drive applied",
 		Refs:   store.Refs{Stacks: []string{otherStack}},
 		Fields: store.Fields{Outcome: "applied"},
 	})
 	appliedToPeer := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, To: []string{store.PeerAddress("peer-sess")}, Text: "peer applied",
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, To: []string{store.PeerAddress("peer-sess")}, Text: "peer applied",
 		Refs:   store.Refs{Stacks: []string{otherStack}},
 		Fields: store.Fields{Outcome: "applied"},
 	})
 	convergedStack := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "converged",
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: "converged",
 		Refs:   store.Refs{Stacks: []string{stack}},
 		Fields: store.Fields{Outcome: "converged"},
 	})
 	heldPlain := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "held",
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: "held",
 		Fields: store.Fields{Outcome: "held"},
 	})
 	noOutcome := post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.Release, Text: "release note",
+		Drive: "release", Lane: "deployer", Kind: kinds.Release, Text: "release note",
 	})
 	post(store.Record{
-		Drive: "other", Lane: "platy", Kind: kinds.Release, Text: "wrong drive",
+		Drive: "other", Lane: "deployer", Kind: kinds.Release, Text: "wrong drive",
 		Refs:   store.Refs{Stacks: []string{stack}},
 		Fields: store.Fields{Outcome: "applied"},
 	})
 	post(store.Record{
-		Drive: "release", Lane: "platy", Kind: kinds.State, Text: "wrong kind",
+		Drive: "release", Lane: "deployer", Kind: kinds.State, Text: "wrong kind",
 		Refs: store.Refs{Stacks: []string{stack}},
 	})
 

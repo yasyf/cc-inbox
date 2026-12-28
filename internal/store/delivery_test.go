@@ -160,13 +160,13 @@ func TestAReplyReachesOnlyTheLanesItsRecipientsName(t *testing.T) {
 	st, _ := testutil.Store(t)
 	ctx := t.Context()
 	handed := testutil.Post(t, st, store.Record{Lane: "communicator", Kind: kinds.Owner, To: []string{"root"}, Text: "his words, handed to root"})
-	onward := testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Owner, To: []string{"iris"}, Re: handed.Seq, Text: "his words, sent on to iris"})
+	onward := testutil.Post(t, st, store.Record{Lane: "root", Kind: kinds.Owner, To: []string{"worker"}, Re: handed.Seq, Text: "his words, sent on to worker"})
 	model, err := st.BuildReadModel(ctx, noPace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = model.Close() })
-	for reader, want := range map[string][]int64{"communicator": nil, "root": {handed.Seq}, "iris": {onward.Seq}} {
+	for reader, want := range map[string][]int64{"communicator": nil, "root": {handed.Seq}, "worker": {onward.Seq}} {
 		for _, f := range []store.Filter{{Drive: "d", For: reader}, {Drive: "d", Addressed: reader}} {
 			stored, err := st.Query(ctx, f)
 			if err != nil {

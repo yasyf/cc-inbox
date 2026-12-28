@@ -36,8 +36,8 @@ records after compaction. Both reads use a 400-character width, with a
 Read a stack's problems and fixes, or search records about a target or PR:
 
 ```bash
-cci tail --drive demo --stack api/plat-usw2-prod --since 0 --json
-cci grep 'Platy' --drive demo --target api
+cci tail --drive demo --stack api/core-usw2-prod --since 0 --json
+cci grep 'wave cycle' --drive demo --target api
 cci tail --drive demo --pr 30440 --since 0
 cci tail --drive demo --lane-prefix desk- --per-lane 2 --since 0
 ```

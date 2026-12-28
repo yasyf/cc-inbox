@@ -105,7 +105,7 @@ The text can also be the one quoted argument after the flags, in place of
 `--text`.
 Repeat `--pr`, `--build`, `--stack`, `--target`, and `--lane-ref` to attach refs.
 `--pr` takes a number, `owner/repo#N`, or a GitHub pull request URL; qualify a
-PR in another repo, such as `--pr Forge-FDE/iris-chime#243`.
+PR in another repo, such as `--pr acme/service#243`.
 `--lane-ref` names lanes the record is about; `--lane` names its writer. An
 `opened` record needs `--pr`, and so does a `head`, unless it names a note with
 `--ccn`, such as an experiment's method note posted before any PR exists.

@@ -9,14 +9,14 @@ line each, ending with its peer socket address when the host provides one:
 ```bash
 cci who
 cci who --session 06923255
-cci who --worktree /Users/me/.orca/workspaces/monorepo/monorepo/sole
-cci who --branch yasyf/eng-1062-ssql-bucket --role root
-cci who --repo Forge-AI/monorepo --tag release
-cci who -q sandsql --json
+cci who --worktree /work/app/main
+cci who --branch alice/fix-42 --role root
+cci who --repo acme/app --tag release
+cci who -q storage --json
 ```
 
 ```text
-sole-51 root drive=release-v3 branch=main wt=/Users/me/.orca/workspaces/monorepo/monorepo/sole busy 6m "api release" #release session=900424b6 -> uds:/tmp/cc-socks/29348.sock
+worker-51 root drive=release-v3 branch=main wt=/work/app/main busy 6m "api release" #release session=900424b6 -> uds:/tmp/cc-socks/29348.sock
 ```
 
 `--session` takes the id or its prefix, the form agents cite. `--name` takes
@@ -32,7 +32,7 @@ and daemons into one `+N more` line; any other flag turns the fold off.
 Announce what this session is doing so the lines above carry it:
 
 ```bash
-cci announce --desc "sandsql replica bake" --tag release --tag sandsql
+cci announce --desc "storage replica bake" --tag release --tag storage
 cci announce --lane root --drive demo   # this thread is the drive's coordinator
 ```
 
@@ -51,7 +51,7 @@ announce it on its first tool call under its session and the harness's
 `SubagentStop`. Its line cites it as `session=<session>/<agent name>`, and
 `peer:<session>/<agent id or name>` addresses it; a bare `peer:<session>`
 is the root thread. Its own `cci` calls carry `CCI_AGENT_ID`, the payload's
-`agent_id` exported into each of its Bash commands, so its claims, lane
+`agent_id` exported into each of its shell commands, so its claims, lane
 binding and default cursor are its own. Without `CCI_AGENT_ID` a command
 acts as the root thread.
 
@@ -105,8 +105,8 @@ from the record's kind. Add the rest by hand:
 cci claim --pr 34363 --rel opened
 cci claim --pr 34370 --rel watches
 cci claim --build 4860 --rel started
-cci claim --thread C0822AHFY3G/1759012345.678 --rel posted
-cci claim --issue ENG-1062 --branch yasyf/eng-1062-ssql-bucket
+cci claim --thread C0000000001/1759012345.678 --rel posted
+cci claim --issue ENG-42 --branch alice/fix-42
 cci claim --ref dispatch:ctx_6e8064160648 --rel runs
 ```
 
@@ -132,11 +132,11 @@ Ask `who` by artifact, and each match lists the claims that selected it:
 ```bash
 cci who --pr 34363
 cci who --build 4860 --rel started
-cci who --ref branch:yasyf/eng-1062-ssql-bucket
+cci who --ref branch:alice/fix-42
 ```
 
 ```text
-alewife-1a root drive=b577ef71 branch=yasyf/eng-1062-ssql-bucket wt=… busy 2m session=b577ef71 -> uds:/tmp/cc-socks/19022.sock
+worker-1a root drive=b577ef71 branch=alice/fix-42 wt=… busy 2m session=b577ef71 -> uds:/tmp/cc-socks/19022.sock
   opened pr:34363 2:14 PM (#36201)
   watches pr:34363 2:20 PM
 ```

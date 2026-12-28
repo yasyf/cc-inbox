@@ -191,7 +191,7 @@ func TestSubscribeRefusesUnchanneledWindowAndAcceptsBgSpareWithChannel(t *testin
 	if _, ok, err := st.SessionSubscription(context.Background(), sessionID); err != nil || ok {
 		t.Fatalf("refused subscribe stored a subscription: ok=%v err=%v", ok, err)
 	}
-	if _, err := runAs("claim", "--ref", "stack:sandsql/plat-usw2-staging", "--wake"); err == nil {
+	if _, err := runAs("claim", "--ref", "stack:storage/core-usw2-staging", "--wake"); err == nil {
 		t.Fatal("claim --wake succeeded in a window without --channels")
 	} else if !strings.Contains(err.Error(), "--channels plugin:cc-inbox@cc-inbox") || !strings.Contains(err.Error(), "cci watch") {
 		t.Fatalf("claim --wake error = %v, want launch flag and cci watch advice", err)
@@ -210,7 +210,7 @@ func TestSubscribeRefusesUnchanneledWindowAndAcceptsBgSpareWithChannel(t *testin
 	if sub, ok, err := st.SessionSubscription(context.Background(), sessionID); err != nil || !ok || sub.Reader != "chain-unheld-staging" {
 		t.Fatalf("stored subscription = %+v %v %v", sub, ok, err)
 	}
-	if _, err := runAs("claim", "--ref", "stack:sandsql/plat-usw2-staging", "--wake"); err != nil {
+	if _, err := runAs("claim", "--ref", "stack:storage/core-usw2-staging", "--wake"); err != nil {
 		t.Fatalf("claim --wake in a subscribed bg-spare window failed: %v", err)
 	}
 	if _, err := runAs("unsubscribe"); err != nil {
@@ -300,14 +300,14 @@ func TestClaimWakeWorksWithPeerMailOrChanneledWindowWithoutSubscribe(t *testing.
 	if _, err := st.Subscribe(context.Background(), store.PeerMail(sessionID, window)); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runAs("claim", "--stack", "api/plat-usw2-prod", "--wake"); err != nil || out != "owns stack:api/plat-usw2-prod\n" {
+	if out, err := runAs("claim", "--stack", "api/core-usw2-prod", "--wake"); err != nil || out != "owns stack:api/core-usw2-prod\n" {
 		t.Fatalf("claim --wake with PeerMail subscription = %q, %v", out, err)
 	}
 
 	if _, err := st.Unsubscribe(context.Background(), window); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runAs("claim", "--stack", "sandsql/plat-usw2-staging", "--wake"); err != nil || out != "owns stack:sandsql/plat-usw2-staging\n" {
+	if out, err := runAs("claim", "--stack", "storage/core-usw2-staging", "--wake"); err != nil || out != "owns stack:storage/core-usw2-staging\n" {
 		t.Fatalf("claim --wake in an unsubscribed channeled window = %q, %v", out, err)
 	}
 	sub, ok, err := st.SessionSubscription(context.Background(), sessionID)
@@ -318,7 +318,7 @@ func TestClaimWakeWorksWithPeerMailOrChanneledWindowWithoutSubscribe(t *testing.
 	if err := os.WriteFile(statePath, []byte(`{"respawnFlags":["--name","no-channel"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runAs("claim", "--stack", "api/plat-usw2-prod", "--wake"); err == nil {
+	if _, err := runAs("claim", "--stack", "api/core-usw2-prod", "--wake"); err == nil {
 		t.Fatal("claim --wake succeeded when PeerMail window lacks --channels")
 	} else if !strings.Contains(err.Error(), "--channels plugin:cc-inbox@cc-inbox") || !strings.Contains(err.Error(), "cci watch") {
 		t.Fatalf("claim --wake error = %v, want launch flag and cci watch advice", err)

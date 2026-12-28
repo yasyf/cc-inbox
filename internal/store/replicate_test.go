@@ -164,25 +164,25 @@ func TestPeerAddressOnAnotherNode(t *testing.T) {
 
 func TestServiceRecordsTravelWithBodyAttrsAndID(t *testing.T) {
 	ctx := context.Background()
-	platy, _ := testutil.Store(t)
+	deployer, _ := testutil.Store(t)
 	mac, clock := testutil.Store(t)
 	r := store.Record{
-		Drive: "page:1", Lane: "platy", Kind: "oncall.fix.status", Text: "fix deployed", ID: "env-1",
-		Fields: store.Fields{Attrs: map[string]string{"actor": "platy", "epoch": "3"}}, Body: []byte(`{"status":"live"}`),
+		Drive: "page:1", Lane: "deployer", Kind: "oncall.fix.status", Text: "fix deployed", ID: "env-1",
+		Fields: store.Fields{Attrs: map[string]string{"actor": "deployer", "epoch": "3"}}, Body: []byte(`{"status":"live"}`),
 	}
-	first := testutil.Post(t, platy, r)
+	first := testutil.Post(t, deployer, r)
 	if first.ExpiresAt == nil || first.ExpiresAt.Sub(first.At) != kinds.ServiceTTL {
 		t.Fatalf("service record expires %v, want after %v", first.ExpiresAt, kinds.ServiceTTL)
 	}
 	r.Text = "a retried envelope"
-	again, dup, err := platy.Post(ctx, r, 0)
+	again, dup, err := deployer.Post(ctx, r, 0)
 	if err != nil || !dup || again.Seq != first.Seq {
 		t.Fatalf("Post(same id) = #%d dup=%v %v; want #%d as a duplicate", again.Seq, dup, err, first.Seq)
 	}
-	if _, _, err := platy.Post(ctx, store.Record{Drive: "d", Lane: "x", Kind: kinds.Note, Text: "big", Body: []byte(`"` + strings.Repeat("x", store.MaxBody) + `"`)}, 0); err == nil {
+	if _, _, err := deployer.Post(ctx, store.Record{Drive: "d", Lane: "x", Kind: kinds.Note, Text: "big", Body: []byte(`"` + strings.Repeat("x", store.MaxBody) + `"`)}, 0); err == nil {
 		t.Fatal("Post() accepted a body over the limit")
 	}
-	rows, err := platy.Export(ctx, platy.Self(), 0, 0)
+	rows, err := deployer.Export(ctx, deployer.Self(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestServiceRecordsTravelWithBodyAttrsAndID(t *testing.T) {
 		t.Fatalf("mac holds %+v, %v", held, err)
 	}
 	other := "ffffffffffffffff"
-	replay := store.Row{Origin: other, OriginSeq: 9, ID: "env-1", Drive: "page:1", Lane: "platy", Kind: "oncall.fix.status", Text: "replay", At: clock.Now()}
+	replay := store.Row{Origin: other, OriginSeq: 9, ID: "env-1", Drive: "page:1", Lane: "deployer", Kind: "oncall.fix.status", Text: "replay", At: clock.Now()}
 	reply := store.Row{Origin: other, OriginSeq: 10, Drive: "page:1", Lane: "ic", Kind: kinds.Note, Text: "ack", At: clock.Now(), Re: &store.Pointer{Origin: other, Seq: 9}}
 	if got, err := mac.Apply(ctx, []store.Row{reply, replay}, nil); err != nil || got != (store.Applied{Duplicate: 1, Buffered: 1, Released: 1}) {
 		t.Fatalf("Apply(reply, same id from another origin) = %+v, %v", got, err)

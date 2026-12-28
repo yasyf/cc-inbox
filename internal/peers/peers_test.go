@@ -40,7 +40,7 @@ func TestResolveJoinsHarnessAndFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []store.Peer{
-		{Session: "aaaa1111-root", Role: "root", Description: "cci mesh discovery", Tags: []string{"mesh"}, Branch: "yasyf/eng-1062", Worktree: "/w/alewife", Remote: "Forge-AI/monorepo"},
+		{Session: "aaaa1111-root", Role: "root", Description: "cci mesh discovery", Tags: []string{"mesh"}, Branch: "alice/fix-42", Worktree: "/w/alewife", Remote: "acme/app"},
 		{Session: "cccc3333-codex", Role: "codex", Description: "sweep", Branch: "sweep-1"},
 	} {
 		if _, err := st.Announce(ctx, p); err != nil {
@@ -59,7 +59,7 @@ func TestResolveJoinsHarnessAndFilters(t *testing.T) {
 		{"harness name", peers.Filter{Name: "sole-51", All: true}, []string{"bbbb2222-bare"}},
 		{"tag", peers.Filter{Tag: "mesh", All: true}, []string{"aaaa1111-root"}},
 		{"drive", peers.Filter{Drive: "b577ef71", All: true}, []string{"aaaa1111-root"}},
-		{"repo slug", peers.Filter{Repo: "Forge-AI/monorepo", All: true}, []string{"aaaa1111-root"}},
+		{"repo slug", peers.Filter{Repo: "acme/app", All: true}, []string{"aaaa1111-root"}},
 		{"worktree or cwd", peers.Filter{Worktree: "/w/sole", All: true}, []string{"bbbb2222-bare"}},
 		{"branch", peers.Filter{Branch: "sweep-1", All: true}, []string{"cccc3333-codex"}},
 		{"query over description", peers.Filter{Query: "MESH", All: true}, []string{"aaaa1111-root"}},
@@ -97,7 +97,7 @@ func TestResolveJoinsHarnessAndFilters(t *testing.T) {
 	announced := render.Stamp(clock.Now().Add(-5*time.Minute), clock.Now())
 	status := render.Stamp(time.UnixMilli(statusAt), clock.Now())
 	want := map[string]string{
-		"aaaa1111-root":  `alewife-6d root drive=b577ef71 branch=yasyf/eng-1062 wt=/w/alewife gone, last seen ` + announced + ` "cci mesh discovery" #mesh session=aaaa1111 -> uds:/tmp/cc-socks/11.sock`,
+		"aaaa1111-root":  `alewife-6d root drive=b577ef71 branch=alice/fix-42 wt=/w/alewife gone, last seen ` + announced + ` "cci mesh discovery" #mesh session=aaaa1111 -> uds:/tmp/cc-socks/11.sock`,
 		"bbbb2222-bare":  `sole-51 session cwd=/w/sole gone, last seen ` + status + ` session=bbbb2222 -> uds:/tmp/cc-socks/22.sock`,
 		"cccc3333-codex": `- codex branch=sweep-1 seen 5m "sweep" session=cccc3333`,
 	}
