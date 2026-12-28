@@ -154,6 +154,9 @@ func ownStore(st *store.Store, home string) (*store.Store, error) {
 		return nil, err
 	}
 	absHome, err := filepath.Abs(home)
+	if err == nil {
+		absHome, err = filepath.EvalSymlinks(absHome)
+	}
 	if err != nil {
 		_ = st.Close()
 		return nil, err

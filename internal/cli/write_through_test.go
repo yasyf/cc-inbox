@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -70,8 +71,22 @@ func startWriteThroughDaemon(t *testing.T, home string) string {
 
 func TestWriteThroughMatchingDaemonKicksStream(t *testing.T) {
 	home := t.TempDir()
-	addr := startWriteThroughDaemon(t, home)
-	t.Setenv("CCI_HOME", home)
+	assertWriteThroughKicksStream(t, home, home)
+}
+
+func TestWriteThroughResolvesSymlinkedHome(t *testing.T) {
+	home := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	assertWriteThroughKicksStream(t, home, link)
+}
+
+func assertWriteThroughKicksStream(t *testing.T, daemonHome, cciHome string) {
+	t.Helper()
+	addr := startWriteThroughDaemon(t, daemonHome)
+	t.Setenv("CCI_HOME", cciHome)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("CCI_SESSION_ID", "")
 
