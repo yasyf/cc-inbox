@@ -7,11 +7,6 @@ description: Load when posting or reading drive coordination records, inbox line
 
 Drive coordination goes in `cci`; durable rulings, runbooks, and design docs stay in `cc-notes`, linked with `--ccn`. A `decision` record logs a call made (not open, no expiry); `decide` requests one.
 
-## Cursor IDE vs. Cursor Cloud Agents
-
-- **Inside Cursor Cloud Agents**, prefer Cursor's native coordination primitives over running a VM-local `cci` daemon: use `cursor-subscriptions` (`subscribe_github_pr`, `subscribe_github_ci`) to follow PRs and CI, and Cursor Projects (`SendToAgent`, `ListTrackedTasks`, and the shared Agent Store) for coordinator-to-worker coordination. When an external relay (such as `cci-relay`) needs to push a record into a running Cloud Agent, steer it via `POST /v1/agents/{bcId}/runs` with `delivery: "steer"` (`cursorcloud.Client` or `cci relay steer`).
-- **In Cursor IDE and `cursor-agent`**, `cci` exposes its tools over stdio via `cci mcp-stdio --workspace <dir>`, bridging to the local `cci` daemon over its Unix socket without `headersHelper` or `~/.claude/sessions` lookup. Session identity resolves from `CCI_SESSION_ID` / env, `CURSOR_AGENT_SOCKET`, Cursor hook leases, or workspace-scoped peer bindings. Cursor has no MCP push channels: unread records arrive via `postToolUse` (`additional_context`), `stop` (`followup_message`), or explicit `inbox`/`read` calls.
-
 ## Records and tags
 
 A record is one typed line in a drive: a machine-wide `seq`, a `kind`, the writing `lane`, optional `to` recipients, text, and refs (PRs, builds, stacks, targets, a body file). Readers print a compact line under `@<clock>` when the minute changes:
@@ -21,8 +16,6 @@ A record is one typed line in a drive: a machine-wide `seq`, a `kind`, the writi
 `+` marks omitted text or a body; `read` or `cci show <seq>` prints the full record.
 
 Subscribed sessions receive records as `<channel source="plugin:cc-inbox:channel">` tags with `seq`, `kind`, and `lane` attributes and the compact line as body. `cci subscribe` refuses a window not launched with `--channels plugin:cc-inbox@cc-inbox` (checking job `respawnFlags` for `claude --bg` sessions) and stores no subscription; without that flag, wait with a Monitor over `cci watch`. To wait on one deploy stack applying, subscribe and run `cci claim --ref stack:<project>/<env> --wake` instead of polling. A `batch` tag groups batch-kind records (for a `root`, `done` by default) at most every five minutes within ~3 KB, ending in `+N more` naming the `cci tail` command for the rest. A `skipped` tag counts pre-start records addressed to you without replaying them; read them with `inbox` or the named `cci tail`. Delivery is at-least-once, since a record's cursor moves only once your transcript shows its tag: skip any `seq` already handled.
-
-Sessions bind to a drive and lane through `cci subscribe`, `cci session register`, `cci announce --lane <lane>`, `cci me` (for a named subagent), or a first `cci post --lane <lane>` without `--drive` when a drive is already bound; a post or close naming `--drive` or resolving a drive implicitly never binds a session. `cci drive use <drive> --root` binds a coordinator, and `cci drive use --clear` removes a session's drive binding so later commands derive their drive again. Any verb works without `--drive` or `--lane`: `lane` defaults to the thread's bound lane, subscription reader, or name, else `root`; `drive` resolves from the session's binding or subscription, the record answered or closed, the lane or peer addressed, recent peer mail, the sole drive in the store, or `default`.
 
 ## Read your mail
 
@@ -63,11 +56,12 @@ A launched lane's turn ends only on a typed record: `done`, `stopped`, `stand-do
 | Read | When |
 | --- | --- |
 | [reference/posting.md](reference/posting.md) | Using CLI-only flags (`--owned-by`, `--stack`, `--target`, `--census`, `--count`, `--ttl`), or a post is refused or deduplicated. |
-| [reference/lanes.md](reference/lanes.md) | Starting, replacing, or renaming a lane, or exit 76. |
+| [reference/lanes.md](reference/lanes.md) | Binding a session to a drive or lane, a verb's default `--drive` or `--lane`, starting, replacing, or renaming a lane, or exit 76. |
 | [reference/kinds.md](reference/kinds.md) | Choosing an unlisted kind, or a close is refused. |
 | [reference/stacks.md](reference/stacks.md) | Deploy stacks, or importing a markdown inbox. |
 | [reference/reading.md](reference/reading.md) | Reading history, filtering by PR, stack, or lane, or truncated output. |
 | [reference/channel.md](reference/channel.md) | Subscribing windows, tuning root wake rules, or watching without a channel. |
 | [reference/peers.md](reference/peers.md) | Finding or reaching another session or drive. |
+| [reference/cursor.md](reference/cursor.md) | Running inside Cursor IDE, `cursor-agent`, or a Cursor Cloud Agent; see also the Cursor section of [reference/channel.md](reference/channel.md). |
 
 After a `cc-inbox` release workflow finishes, run `cci upgrade` once; the daemon hands off within 30 seconds, so never hand-run `cci serve`.

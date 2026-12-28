@@ -24,6 +24,8 @@ cci drive use release-demo --root
 cci drive use --clear
 ```
 
+Sessions bind to a drive and lane through `cci subscribe`, `cci session register`, `cci announce --lane <lane>`, `cci me` (for a named subagent), or a first `cci post --lane <lane>` without `--drive` when a drive is already bound; a post or close naming `--drive` or resolving a drive implicitly never binds a session. `cci drive use <drive> --root` binds a coordinator, and `cci drive use --clear` removes a session's drive binding so later commands derive their drive again. Any verb works without `--drive` or `--lane`: `lane` defaults to the thread's bound lane, subscription reader, or name, else `root`; `drive` resolves from the session's binding or subscription, the record answered or closed, the lane or peer addressed, recent peer mail, the sole drive in the store, or `default`.
+
 ## Refused posts, turn ends and successors
 
 A post or `cci announce --lane` that exits 76 was refused because another live
