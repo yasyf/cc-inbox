@@ -996,8 +996,8 @@ func TestFatalProtocolErrorsCancelAndCloseBeforeJoiningCalls(t *testing.T) {
 				if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 					t.Fatal(err)
 				}
-				chunk := strings.Repeat("a", 64*1024)
-				for range 3 {
+				chunk := strings.Repeat("a", 1024*1024)
+				for range 33 {
 					if _, err := io.WriteString(conn, chunk); err != nil {
 						return
 					}
@@ -1026,7 +1026,6 @@ func TestFatalProtocolErrorsCancelAndCloseBeforeJoiningCalls(t *testing.T) {
 				Name:          "cci",
 				Version:       "1.0.0",
 				Catalog:       cat,
-				MaxFrameBytes: 128 * 1024,
 			})
 			conn, reader := dialTestClient(t, sockPath)
 			sendJSON(t, conn, map[string]any{
@@ -1301,114 +1300,6 @@ func TestResultEncodingAndTransportFailures(t *testing.T) {
 		okRes := callAndWait("tc-ok", "ok")
 		if okRes["type"] != "tools.result" || okRes["id"] != "tc-ok" || okRes["is_error"] != false {
 			t.Fatalf("follow-up call after encoding errors = %v, want success", okRes)
-		}
-	})
-
-	t.Run("custom_max_frame_bytes", func(t *testing.T) {
-		const maxBytes = 4096
-		hugeProgress := strings.Repeat("p", toolserver.DefaultProgressFrameBytes+1)
-		boundaryText := strings.Repeat("x", maxBytes-40)
-		bigStructured := strings.Repeat("s", maxBytes)
-		handled := make(chan string, 1)
-		cat := &stubCatalog{
-			ns: toolserver.ToolNamespace{Name: "cci"},
-			tools: []toolserver.ToolDescriptor{
-				{Name: "boundary", Description: "exceeds after marshal", InputSchema: map[string]any{"type": "object"}},
-				{Name: "structured", Description: "oversized structured", InputSchema: map[string]any{"type": "object"}},
-				{Name: "oversized-progress", Description: "drops oversized progress", InputSchema: map[string]any{"type": "object"}},
-				{Name: "ok", Description: "small", InputSchema: map[string]any{"type": "object"}},
-			},
-			handler: func(_ context.Context, name string, _ json.RawMessage, _ toolserver.ToolCallContext, progress func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
-				defer func() { handled <- name }()
-				switch name {
-				case "boundary":
-					return toolserver.CallOutcome{
-						IsError: false,
-						Content: []toolserver.ContentBlock{{Type: "text", Text: boundaryText}},
-					}
-				case "structured":
-					return toolserver.CallOutcome{
-						IsError:           false,
-						Content:           []toolserver.ContentBlock{{Type: "text", Text: "ok"}},
-						StructuredContent: map[string]any{"big": bigStructured},
-					}
-				case "oversized-progress":
-					progress(toolserver.ProgressUpdate{
-						Message: "dropped",
-						Content: []toolserver.ContentBlock{{Type: "text", Text: hugeProgress}},
-					})
-					return toolserver.CallOutcome{
-						IsError: false,
-						Content: []toolserver.ContentBlock{{Type: "text", Text: "after-progress"}},
-					}
-				default:
-					return toolserver.CallOutcome{
-						IsError: false,
-						Content: []toolserver.ContentBlock{{Type: "text", Text: "ok"}},
-					}
-				}
-			},
-		}
-
-		sockPath, _, _, _ := startTestServer(t, toolserver.Config{
-			Name:          "cci",
-			Version:       "1.0.0",
-			Catalog:       cat,
-			MaxFrameBytes: maxBytes,
-		})
-		conn, reader := dialTestClient(t, sockPath)
-
-		sendJSON(t, conn, map[string]any{
-			"v":      1,
-			"type":   "hello",
-			"id":     "h-max",
-			"min_v":  1,
-			"max_v":  1,
-			"client": map[string]any{"name": "pi", "version": "0.1.0", "pid": os.Getpid()},
-		})
-		helloRes := readFrameMap(t, reader, conn)
-		assertValidProtocolFrame(t, helloRes)
-		limits, _ := helloRes["limits"].(map[string]any)
-		if limits["max_frame_bytes"] != float64(maxBytes) {
-			t.Fatalf("hello.ok max_frame_bytes = %v, want %d", limits["max_frame_bytes"], maxBytes)
-		}
-
-		callAndWait := func(id, name string) map[string]any {
-			t.Helper()
-			sendJSON(t, conn, map[string]any{
-				"v":         1,
-				"type":      "tools.call",
-				"id":        id,
-				"name":      name,
-				"arguments": map[string]any{},
-				"context":   map[string]any{"harness": "pi", "session_id": "s-max", "cwd": "/repo"},
-			})
-			if got := <-handled; got != name {
-				t.Fatalf("handled tool = %q, want %q", got, name)
-			}
-			res := readFrameMap(t, reader, conn)
-			assertValidProtocolFrame(t, res)
-			return res
-		}
-
-		boundaryRes := callAndWait("tc-boundary", "boundary")
-		if boundaryRes["type"] != "error" || boundaryRes["id"] != "tc-boundary" || boundaryRes["code"] != "frame_too_large" {
-			t.Fatalf("boundary result reply = %v, want frame_too_large error", boundaryRes)
-		}
-
-		structuredRes := callAndWait("tc-structured", "structured")
-		if structuredRes["type"] != "error" || structuredRes["id"] != "tc-structured" || structuredRes["code"] != "frame_too_large" {
-			t.Fatalf("oversized structured reply = %v, want frame_too_large error", structuredRes)
-		}
-
-		progressRes := callAndWait("tc-progress", "oversized-progress")
-		if progressRes["type"] != "tools.result" || progressRes["id"] != "tc-progress" || progressRes["is_error"] != false {
-			t.Fatalf("oversized progress result reply = %v, want tools.result", progressRes)
-		}
-
-		okRes := callAndWait("tc-ok", "ok")
-		if okRes["type"] != "tools.result" || okRes["id"] != "tc-ok" || okRes["is_error"] != false {
-			t.Fatalf("follow-up call = %v, want success", okRes)
 		}
 	})
 
