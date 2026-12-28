@@ -42,6 +42,7 @@ type TailOptions struct {
 	Notes   io.Writer
 	Defer   bool
 	Compact bool
+	NoTime  bool
 	Reader  string
 	Older   []store.Record
 	Carried *store.Filter
@@ -167,7 +168,7 @@ func Tail(ctx context.Context, st *store.Store, opts TailOptions, w io.Writer) (
 		b := render.NewBudget(&out, opts.Budget)
 		wire := render.Wire{Now: st.Now()}
 		line := func(r store.Record) string {
-			if !v.Compact || opts.JSON {
+			if !v.Compact || opts.JSON || opts.NoTime {
 				return rendered[index[r.Seq]]
 			}
 			return wire.Headed(r.At, rendered[index[r.Seq]])

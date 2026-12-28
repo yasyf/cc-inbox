@@ -395,7 +395,7 @@ func deliver(ctx context.Context, st *store.Store, p Payload, b store.Binding, e
 	if err != nil {
 		return err
 	}
-	opts := inbox.TailOptions{Filter: f, Cursor: store.LaneCursor(k), Budget: tailBudget, Compact: true, Reader: b.Lane, Resume: "the next tool call", Open: true, Defer: true}
+	opts := inbox.TailOptions{Filter: f, Cursor: store.LaneCursor(k), Budget: tailBudget, Compact: true, NoTime: true, Reader: b.Lane, Resume: "the next tool call", Open: true, Defer: true}
 	carried, ok, err := st.ChannelCarried(ctx, k, b)
 	if err != nil {
 		return err
@@ -404,7 +404,7 @@ func deliver(ctx context.Context, st *store.Store, p Payload, b store.Binding, e
 		opts.Carried = &carried
 	}
 	var tail bytes.Buffer
-	header := "cci records addressed to " + cmp.Or(b.Lane, store.PeerAddress(k.String())) + "; act on each"
+	header := "cci @" + render.Stamp(st.Now(), st.Now())
 	if k.Agent == "" && b.Lane == "" && !ok {
 		header += ". No cci channel follows this window, so records reach it only on a tool call and none wakes it while it waits"
 	}
