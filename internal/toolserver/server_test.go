@@ -1216,19 +1216,28 @@ func (l *singleConnListener) Addr() net.Addr {
 
 func TestResultEncodingAndTransportFailures(t *testing.T) {
 	t.Run("oversized_and_unencodable", func(t *testing.T) {
+		hugeText := strings.Repeat("x", toolserver.DefaultToolFrameBytes+1)
+		handled := make(chan string, 1)
 		cat := &stubCatalog{
 			ns: toolserver.ToolNamespace{Name: "cci"},
 			tools: []toolserver.ToolDescriptor{
 				{Name: "huge", Description: "oversized", InputSchema: map[string]any{"type": "object"}},
+				{Name: "huge-image", Description: "oversized image", InputSchema: map[string]any{"type": "object"}},
 				{Name: "nan", Description: "unencodable", InputSchema: map[string]any{"type": "object"}},
 				{Name: "ok", Description: "small", InputSchema: map[string]any{"type": "object"}},
 			},
 			handler: func(_ context.Context, name string, _ json.RawMessage, _ toolserver.ToolCallContext, _ func(toolserver.ProgressUpdate)) toolserver.CallOutcome {
+				defer func() { handled <- name }()
 				switch name {
 				case "huge":
 					return toolserver.CallOutcome{
 						IsError: false,
-						Content: []toolserver.ContentBlock{{Type: "text", Text: strings.Repeat("x", toolserver.DefaultToolFrameBytes+1)}},
+						Content: []toolserver.ContentBlock{{Type: "text", Text: hugeText}},
+					}
+				case "huge-image":
+					return toolserver.CallOutcome{
+						IsError: false,
+						Content: []toolserver.ContentBlock{{Type: "image", Data: hugeText, MIMEType: "image/png"}},
 					}
 				case "nan":
 					return toolserver.CallOutcome{
@@ -1239,7 +1248,10 @@ func TestResultEncodingAndTransportFailures(t *testing.T) {
 				default:
 					return toolserver.CallOutcome{
 						IsError: false,
-						Content: []toolserver.ContentBlock{{Type: "text", Text: "ok"}},
+						Content: []toolserver.ContentBlock{
+							{Type: "text", Text: "ok"},
+							{Type: "image", Data: "YWJj", MIMEType: "image/png"},
+						},
 					}
 				}
 			},
@@ -1252,44 +1264,40 @@ func TestResultEncodingAndTransportFailures(t *testing.T) {
 		})
 		conn, reader := dialTestClient(t, sockPath)
 
-		sendJSON(t, conn, map[string]any{
-			"v":         1,
-			"type":      "tools.call",
-			"id":        "tc-huge",
-			"name":      "huge",
-			"arguments": map[string]any{},
-			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
-		})
-		hugeRes := readFrameMap(t, reader, conn)
-		assertValidProtocolFrame(t, hugeRes)
+		callAndWait := func(id, name string) map[string]any {
+			t.Helper()
+			sendJSON(t, conn, map[string]any{
+				"v":         1,
+				"type":      "tools.call",
+				"id":        id,
+				"name":      name,
+				"arguments": map[string]any{},
+				"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
+			})
+			if got := <-handled; got != name {
+				t.Fatalf("handled tool = %q, want %q", got, name)
+			}
+			res := readFrameMap(t, reader, conn)
+			assertValidProtocolFrame(t, res)
+			return res
+		}
+
+		hugeRes := callAndWait("tc-huge", "huge")
 		if hugeRes["type"] != "error" || hugeRes["id"] != "tc-huge" || hugeRes["code"] != "frame_too_large" {
 			t.Fatalf("oversized result reply = %v, want frame_too_large error", hugeRes)
 		}
 
-		sendJSON(t, conn, map[string]any{
-			"v":         1,
-			"type":      "tools.call",
-			"id":        "tc-nan",
-			"name":      "nan",
-			"arguments": map[string]any{},
-			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
-		})
-		nanRes := readFrameMap(t, reader, conn)
-		assertValidProtocolFrame(t, nanRes)
+		hugeImgRes := callAndWait("tc-huge-image", "huge-image")
+		if hugeImgRes["type"] != "error" || hugeImgRes["id"] != "tc-huge-image" || hugeImgRes["code"] != "frame_too_large" {
+			t.Fatalf("oversized image result reply = %v, want frame_too_large error", hugeImgRes)
+		}
+
+		nanRes := callAndWait("tc-nan", "nan")
 		if nanRes["type"] != "error" || nanRes["id"] != "tc-nan" || nanRes["code"] != "internal_error" {
 			t.Fatalf("unencodable result reply = %v, want internal_error error", nanRes)
 		}
 
-		sendJSON(t, conn, map[string]any{
-			"v":         1,
-			"type":      "tools.call",
-			"id":        "tc-ok",
-			"name":      "ok",
-			"arguments": map[string]any{},
-			"context":   map[string]any{"harness": "pi", "session_id": "s-enc", "cwd": "/repo"},
-		})
-		okRes := readFrameMap(t, reader, conn)
-		assertValidProtocolFrame(t, okRes)
+		okRes := callAndWait("tc-ok", "ok")
 		if okRes["type"] != "tools.result" || okRes["id"] != "tc-ok" || okRes["is_error"] != false {
 			t.Fatalf("follow-up call after encoding errors = %v, want success", okRes)
 		}
