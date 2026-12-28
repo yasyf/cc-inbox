@@ -1023,9 +1023,9 @@ func TestFatalProtocolErrorsCancelAndCloseBeforeJoiningCalls(t *testing.T) {
 			}
 
 			sockPath, _, _, _ := startTestServer(t, toolserver.Config{
-				Name:          "cci",
-				Version:       "1.0.0",
-				Catalog:       cat,
+				Name:    "cci",
+				Version: "1.0.0",
+				Catalog: cat,
 			})
 			conn, reader := dialTestClient(t, sockPath)
 			sendJSON(t, conn, map[string]any{
