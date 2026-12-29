@@ -2337,3 +2337,34 @@ func TestAnIdleDeafBackgroundSessionHasItsReconnectTyped(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelDeliversThroughClaudeProjectsTranscriptFallback(t *testing.T) {
+	idle, interval = 10*time.Millisecond, 5*time.Millisecond
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	transcriptOf = harness.Transcript
+	projectDir := filepath.Join(dir, "projects", "work")
+	if err := os.MkdirAll(projectDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcriptPath := filepath.Join(projectDir, "s1.jsonl")
+	if err := os.WriteFile(transcriptPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := testutil.Store(t)
+	s := open(t, st, proc)
+	s.initialized()
+	subscribe(t, st, kinds.Incident)
+	time.Sleep(50 * time.Millisecond)
+	ask := testutil.Post(t, st, store.Record{Lane: "desk", Kind: kinds.Ask, To: []string{"root"}, Text: "delivered via projects glob"})
+	s.record(ask)
+	cursorReaches(t, st, "root-channel", ask.Seq)
+	s.close()
+	raw, err := os.ReadFile(transcriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), fmt.Sprintf(`seq="%d"`, ask.Seq)) {
+		t.Fatalf("transcript %s = %q, want channel tag for #%d", transcriptPath, string(raw), ask.Seq)
+	}
+}

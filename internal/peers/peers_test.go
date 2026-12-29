@@ -2,12 +2,15 @@ package peers_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/render"
@@ -188,5 +191,47 @@ func TestALineWithNoSightingNeverNamesATime(t *testing.T) {
 	want := "red-tunnel-fix session lane=red-tunnel-fix gone, never seen"
 	if !strings.HasPrefix(got, want) || strings.Contains(got, "last seen") {
 		t.Errorf("Line() = %q, want it to start %q and name no time", got, want)
+	}
+}
+
+func TestResolveFindsLiveClaudeSessionFromSessionsDir(t *testing.T) {
+	st, clock := testutil.Store(t)
+	ctx := t.Context()
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	if err := os.MkdirAll(filepath.Join(cfg, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := process.NewProcess(int32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := p.CreateTime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	procStart := time.UnixMilli(created).UTC().Format(time.ANSIC)
+	statusAt := clock.Now().UnixMilli()
+	deadPID := 1 << 30
+	liveBody := fmt.Sprintf(`{"pid":%d,"sessionId":"live1111-cc","cwd":"/w/live","procStart":%q,"messagingSocketPath":"/tmp/live.sock","name":"live-cc","status":"idle","statusUpdatedAt":%d}`, os.Getpid(), procStart, statusAt)
+	deadBody := fmt.Sprintf(`{"pid":%d,"sessionId":"dead2222-cc","cwd":"/w/dead","procStart":%q,"messagingSocketPath":"/tmp/dead.sock","name":"dead-cc","status":"idle","statusUpdatedAt":%d}`, deadPID, procStart, statusAt)
+	for name, body := range map[string]string{
+		fmt.Sprintf("%d.json", os.Getpid()): liveBody,
+		fmt.Sprintf("%d.json", deadPID):     deadBody,
+	} {
+		if err := os.WriteFile(filepath.Join(cfg, "sessions", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	views, err := peers.Resolve(ctx, st, peers.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 1 {
+		t.Fatalf("Resolve() = %+v, want only the live Claude Code session", views)
+	}
+	v := views[0]
+	if !v.Live || v.Session != "live1111-cc" || v.Name != "live-cc" || v.Cwd != "/w/live" || v.Status != "idle" || v.Address != "uds:/tmp/live.sock" {
+		t.Fatalf("live view = %+v", v)
 	}
 }
