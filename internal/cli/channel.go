@@ -275,11 +275,6 @@ func thisSession(ctx context.Context) (store.Window, string, error) {
 		session = cmp.Or(getenv(ctx, piSessionEnv), getenv(ctx, sessionEnv), getenv(ctx, cciSessionEnv))
 	}
 	if session == "" {
-		if s, ok, serr := harness.AgentCoreSessionByPID(ctx, window.PID); serr == nil && ok {
-			session = s.ID
-		}
-	}
-	if session == "" {
 		return store.Window{}, "", errNoSession
 	}
 	return window, session, nil
@@ -288,11 +283,6 @@ func thisSession(ctx context.Context) (store.Window, string, error) {
 func thisWindow(ctx context.Context) (store.Window, error) {
 	if w := callerWindow(ctx); w.PID != 0 {
 		return windowOf(w.PID)
-	}
-	if sid := cmp.Or(getenv(ctx, piSessionEnv), getenv(ctx, cciSessionEnv)); sid != "" {
-		if s, ok, err := harness.AgentCoreSessionByID(ctx, sid); err == nil && ok && s.PID > 0 && s.Alive(harness.Procs{}) {
-			return windowOf(s.PID)
-		}
 	}
 	return store.Window{}, errNoSession
 }

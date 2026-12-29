@@ -174,10 +174,7 @@ func serveCommand(parent context.Context, conn net.Conn, st *store.Store, home s
 	if v, ok := env["CLAUDE_CONFIG_DIR"]; ok {
 		env["CLAUDE_CONFIG_DIR"] = resolveFromCWD(request.Cwd, v)
 	}
-	if v, ok := env[harness.AgentCoreSessionsDirEnv]; ok {
-		env[harness.AgentCoreSessionsDirEnv] = resolveFromCWD(request.Cwd, v)
-	}
-	harnessCtx := harness.WithAgentCoreDir(harness.WithConfigDir(ctx, env["CLAUDE_CONFIG_DIR"]), env[harness.AgentCoreSessionsDirEnv])
+	harnessCtx := harness.WithConfigDir(ctx, env["CLAUDE_CONFIG_DIR"])
 	err = root.ExecuteContext(channel.Hosted(context.WithValue(supervisor.WithPath(harnessCtx, env["PATH"]), invocationKey{}, &invocation{
 		env: env, cwd: request.Cwd, pid: request.PID, stdoutChar: request.StdoutChar, stderrIsStdout: request.StderrIsStdout, embedder: request.Embedder, st: &view,
 	}), parent))

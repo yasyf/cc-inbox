@@ -16,12 +16,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/yasyf/cc-interact/delivery"
-	"github.com/yasyf/cc-interact/procs"
 	"github.com/yasyf/daemonkit"
 
 	"github.com/yasyf/cc-inbox/internal/daemon"
-	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/hook"
 	"github.com/yasyf/cc-inbox/internal/peers"
 	"github.com/yasyf/cc-inbox/internal/store"
@@ -238,9 +235,6 @@ func newHookCmd() *cobra.Command {
 				}
 				recordCursorLease(cmd.Context(), st, p)
 				window, windowErr := thisWindow(cmd.Context())
-				if windowErr == nil {
-					writeSessionRegistryEntry(cmd.Context(), p, window)
-				}
 				if err := hook.SessionStart(cmd.Context(), st, p, window, windowErr == nil && channelsOn(cmd.Context(), window.PID), cmd.OutOrStdout()); err != nil {
 					return err
 				}
@@ -264,9 +258,6 @@ func newHookCmd() *cobra.Command {
 				window, err := thisWindow(cmd.Context())
 				if err != nil && !p.IsCursor() {
 					return err
-				}
-				if err == nil {
-					writeSessionRegistryEntry(cmd.Context(), p, window)
 				}
 				_, err = peers.Announce(cmd.Context(), st, peers.Options{Session: p.SessionID, Window: window, Cwd: p.Cwd})
 				return err
@@ -360,121 +351,12 @@ func newHookCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				removeSessionRegistryEntry(cmd.Context(), p)
 				return hook.SessionEnd(cmd.Context(), st, p)
 			}),
 		},
 		newPromptHookCmd(),
 	)
 	return cmd
-}
-
-func sameWindowProcess(existing harness.AgentCoreSession, window store.Window) bool {
-	return existing.PID == window.PID && harness.PIDStartMatches(existing.PIDStartedMs, window.Started)
-}
-
-func sessionHarness(w procs.Window, p hook.Payload, existing harness.AgentCoreSession, hasExisting bool, window store.Window) string {
-	if w.Harness != procs.HarnessNone {
-		return string(w.Harness)
-	}
-	if p.Harness != "" {
-		return p.Harness
-	}
-	if hasExisting && sameWindowProcess(existing, window) {
-		return existing.Harness
-	}
-	return ""
-}
-
-func claudeNativeName(ctx context.Context, sessionID string) string {
-	claudeDir, err := harness.Dir(ctx)
-	if err != nil {
-		return ""
-	}
-	native, err := harness.Sessions(claudeDir)
-	if err != nil {
-		return ""
-	}
-	return native[sessionID].Name
-}
-
-func writeSessionRegistryEntry(ctx context.Context, p hook.Payload, window store.Window) {
-	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() || window.PID <= 0 {
-		return
-	}
-	w := callerWindow(ctx)
-	if w.PID > 0 && w.PID != window.PID {
-		return
-	}
-	existing, hasExisting, err := harness.AgentCoreSessionByID(ctx, p.SessionID)
-	if err != nil {
-		hasExisting = false
-	}
-	h := sessionHarness(w, p, existing, hasExisting, window)
-	if h == "" {
-		return
-	}
-	dir := p.Cwd
-	if dir == "" {
-		dir, _ = getwd(ctx)
-	}
-	if dir == "" {
-		return
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	sameLive := hasExisting && existing.Harness == h && sameWindowProcess(existing, window)
-	var entry harness.AgentCoreSession
-	if sameLive {
-		entry = existing
-	}
-	entry.V = delivery.ProtocolVersion
-	entry.ID = p.SessionID
-	entry.Harness = h
-	entry.PID = window.PID
-	entry.PIDStartedMs = window.Started
-	entry.Cwd = dir
-	if entry.StartedAt == "" {
-		entry.StartedAt = now
-	}
-	entry.UpdatedAt = now
-	if p.TranscriptPath != "" {
-		sf := p.TranscriptPath
-		entry.SessionFile = &sf
-	}
-	if entry.Name == "" && h == string(procs.HarnessClaude) {
-		entry.Name = claudeNativeName(ctx, p.SessionID)
-	}
-	if _, err := harness.WriteAgentCoreSession(ctx, entry); err != nil {
-		slog.Warn("cci: write agent-core session registry", "session", p.SessionID, "err", err)
-	}
-}
-
-func removeSessionRegistryEntry(ctx context.Context, p hook.Payload) {
-	if p.SessionID == "" || p.AgentID != "" || p.IsCursor() {
-		return
-	}
-	window, err := thisWindow(ctx)
-	if err != nil || window.PID <= 0 {
-		return
-	}
-	w := callerWindow(ctx)
-	if w.PID > 0 && w.PID != window.PID {
-		return
-	}
-	existing, ok, err := harness.AgentCoreSessionByID(ctx, p.SessionID)
-	if err != nil || !ok {
-		return
-	}
-	h := sessionHarness(w, p, existing, true, window)
-	if h == "" || existing.Harness != h {
-		return
-	}
-	if !sameWindowProcess(existing, window) {
-		return
-	}
-	if err := harness.RemoveAgentCoreSession(ctx, p.SessionID); err != nil {
-		slog.Warn("cci: remove agent-core session registry", "session", p.SessionID, "err", err)
-	}
 }
 
 const (
