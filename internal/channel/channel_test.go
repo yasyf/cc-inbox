@@ -2364,7 +2364,15 @@ func TestChannelDeliversThroughClaudeProjectsTranscriptFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), fmt.Sprintf(`seq="%d"`, ask.Seq)) {
+	var line struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &line); err != nil {
+		t.Fatalf("transcript %s = %q: %v", transcriptPath, string(raw), err)
+	}
+	if !strings.Contains(line.Message.Content, fmt.Sprintf(`seq="%d"`, ask.Seq)) {
 		t.Fatalf("transcript %s = %q, want channel tag for #%d", transcriptPath, string(raw), ask.Seq)
 	}
 }
