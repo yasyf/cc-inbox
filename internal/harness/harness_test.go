@@ -2,6 +2,8 @@ package harness_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -213,5 +215,50 @@ func TestJobIdentifiesBackgroundJobs(t *testing.T) {
 				t.Fatalf("Job(%d) = %q, %v; want %q, %v", tt.pid, got, ok, tt.wantJob, tt.wantOK)
 			}
 		})
+	}
+}
+
+func TestTranscriptAndRunningUseClaudeCodeFallbacks(t *testing.T) {
+	configDir := t.TempDir()
+	sessionsDir := filepath.Join(configDir, "sessions")
+	projectDir := filepath.Join(configDir, "projects", "work")
+	for _, dir := range []string{sessionsDir, projectDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := harness.WithConfigDir(t.Context(), configDir)
+	if _, err := harness.Transcript(ctx, "missing"); !errors.Is(err, harness.ErrNoTranscript) {
+		t.Fatalf("Transcript(missing) err = %v, want ErrNoTranscript", err)
+	}
+	wantTranscript := filepath.Join(projectDir, "s-live.jsonl")
+	write(t, projectDir, "s-live.jsonl", "")
+	gotTranscript, err := harness.Transcript(ctx, "s-live")
+	if err != nil || gotTranscript != wantTranscript {
+		t.Fatalf("Transcript(s-live) = %q, %v; want %q", gotTranscript, err, wantTranscript)
+	}
+
+	p, err := process.NewProcess(int32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := p.CreateTime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.UnixMilli(created).UTC().Format(time.ANSIC)
+	deadPID := 1 << 30
+	write(t, sessionsDir, fmt.Sprintf("%d.json", os.Getpid()), fmt.Sprintf(`{"pid":%d,"sessionId":"s-live","cwd":"/w/live","procStart":%q,"messagingSocketPath":"/tmp/live.sock","name":"live-cc","status":"idle"}`, os.Getpid(), start))
+	write(t, sessionsDir, fmt.Sprintf("%d.json", deadPID), fmt.Sprintf(`{"pid":%d,"sessionId":"s-dead","cwd":"/w/dead","procStart":%q,"name":"dead-cc"}`, deadPID, start))
+
+	got, ok, err := harness.Running(ctx, "s-live")
+	if err != nil || !ok || got.PID != os.Getpid() || got.Name != "live-cc" || got.Address() != "uds:/tmp/live.sock" {
+		t.Fatalf("Running(s-live) = %+v, %v, %v", got, ok, err)
+	}
+	if _, ok, err := harness.Running(ctx, "s-dead"); err != nil || ok {
+		t.Fatalf("Running(s-dead) = %v, %v; want false, nil", ok, err)
+	}
+	if _, ok, err := harness.Running(ctx, "s-missing"); err != nil || ok {
+		t.Fatalf("Running(s-missing) = %v, %v; want false, nil", ok, err)
 	}
 }

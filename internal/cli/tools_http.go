@@ -115,7 +115,7 @@ func toolsCaller(daemon context.Context, r *http.Request, st *store.Store, home 
 	if env[homeEnv] != "" || env[unsentEnv] != "" {
 		return nil, fmt.Errorf("a window with %s or %s set runs cci tools of its own: the daemon serves only %s", homeEnv, unsentEnv, home)
 	}
-	ctx := harness.WithAgentCoreDir(harness.WithConfigDir(r.Context(), env["CLAUDE_CONFIG_DIR"]), env[harness.AgentCoreSessionsDirEnv])
+	ctx := harness.WithConfigDir(r.Context(), env["CLAUDE_CONFIG_DIR"])
 	window := procs.FindWindow(pid).PID
 	session, err := registeredWindow(ctx, window)
 	if err != nil {
@@ -132,9 +132,6 @@ func toolsCaller(daemon context.Context, r *http.Request, st *store.Store, home 
 func registeredWindow(ctx context.Context, pid int) (harness.Session, error) {
 	if pid == 0 {
 		return harness.Session{}, errNoSession
-	}
-	if s, ok, err := harness.AgentCoreSessionByPID(ctx, pid); err == nil && ok {
-		return s.Session(), nil
 	}
 	dir, err := harness.Dir(ctx)
 	if err != nil {

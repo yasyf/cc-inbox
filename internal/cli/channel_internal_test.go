@@ -4,14 +4,19 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/yasyf/cc-inbox/internal/harness"
 	"github.com/yasyf/cc-inbox/internal/store"
@@ -322,5 +327,144 @@ func TestClaimWakeWorksWithPeerMailOrChanneledWindowWithoutSubscribe(t *testing.
 		t.Fatal("claim --wake succeeded when PeerMail window lacks --channels")
 	} else if !strings.Contains(err.Error(), "--channels plugin:cc-inbox@cc-inbox") || !strings.Contains(err.Error(), "cci watch") {
 		t.Fatalf("claim --wake error = %v, want launch flag and cci watch advice", err)
+	}
+}
+
+func TestClaudeCodeSessionStartWhoAndHTTPMCPWorkViaFallbacks(t *testing.T) {
+	proc := exec.Command("bash", "-c", `(exec -a claude bash -c 'bash -c "echo \$\$ \$PPID; exec sleep 60" & wait' claude --channels plugin:cc-inbox@cc-inbox) & wait`)
+	proc.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	pipe, err := proc.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-proc.Process.Pid, syscall.SIGKILL)
+		_ = proc.Wait()
+	})
+	lines := bufio.NewScanner(pipe)
+	if !lines.Scan() {
+		t.Fatalf("the process tree printed no pids: %v", lines.Err())
+	}
+	var clientPID, claudePID int
+	if _, err := fmt.Sscan(lines.Text(), &clientPID, &claudePID); err != nil {
+		t.Fatal(err)
+	}
+
+	window, err := windowOf(claudePID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	configDir := t.TempDir()
+	cwd := t.TempDir()
+	sessionsDir := filepath.Join(configDir, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := "abcd1234-5678-4000-8000-000000000001"
+	sock := "/tmp/claude-fallback.sock"
+	entry, err := json.Marshal(map[string]any{
+		"pid":                 window.PID,
+		"sessionId":           sessionID,
+		"cwd":                 cwd,
+		"procStart":           time.UnixMilli(window.Started).UTC().Format(time.ANSIC),
+		"messagingSocketPath": sock,
+		"name":                "fallback-cc",
+		"status":              "idle",
+		"statusUpdatedAt":     time.Now().UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionsDir, fmt.Sprintf("%d.json", window.PID)), entry, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(t.Context(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	runAs := func(stdin string, args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := NewRootCmd()
+		cmd.SetIn(strings.NewReader(stdin))
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		ctx := context.WithValue(harness.WithConfigDir(t.Context(), configDir), invocationKey{}, &invocation{
+			pid: clientPID,
+			cwd: cwd,
+			env: map[string]string{
+				"CCI_HOME":               home,
+				"CLAUDE_CONFIG_DIR":      configDir,
+				"CLAUDE_CODE_SESSION_ID": sessionID,
+			},
+			st: st,
+		})
+		err := cmd.ExecuteContext(ctx)
+		return out.String(), err
+	}
+
+	payload, err := json.Marshal(map[string]any{
+		"session_id":      sessionID,
+		"cwd":             cwd,
+		"hook_event_name": "SessionStart",
+		"source":          "startup",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runAs(string(payload), "hook", "session-start"); err != nil {
+		t.Fatalf("hook session-start: %v (%s)", err, out)
+	}
+	if sub, ok, err := st.SessionSubscription(t.Context(), sessionID); err != nil || !ok || !sub.PeerOnly() || sub.Window != window {
+		t.Fatalf("session-start subscription = %+v %v %v; want PeerMail for %+v", sub, ok, err, window)
+	}
+
+	whoOut, err := runAs("", "who")
+	if err != nil {
+		t.Fatalf("cci who: %v (%s)", err, whoOut)
+	}
+	if !strings.Contains(whoOut, "fallback-cc") || !strings.Contains(whoOut, "session=abcd1234") || !strings.Contains(whoOut, "-> uds:"+sock) {
+		t.Fatalf("cci who = %q, want fallback-cc, session=abcd1234 and uds:%s", whoOut, sock)
+	}
+
+	if err := st.BindLane(t.Context(), store.PeerKey{Session: sessionID}, "d", "desk", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"post","arguments":{"kind":"note","text":"from claude fallback"}}}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set(ToolsPIDHeader, strconv.Itoa(clientPID))
+	req.Header.Set(ToolsEnvHeader+"CLAUDE_CONFIG_DIR", configDir)
+	rec := httptest.NewRecorder()
+	ToolsHandler(t.Context(), st, home).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ToolsHandler status = %d %q, want 200", rec.Code, rec.Body.String())
+	}
+	var reply struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+		t.Fatalf("decode ToolsHandler reply (%s): %v", rec.Body.String(), err)
+	}
+	if reply.Result.IsError || len(reply.Result.Content) == 0 || reply.Result.Content[0].Text != "1" {
+		t.Fatalf("ToolsHandler reply = %+v (%s), want seq 1", reply, rec.Body.String())
+	}
+	got, err := st.Get(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Drive != "d" || got.Lane != "desk" || got.Text != "from claude fallback" {
+		t.Fatalf("posted record = %+v, want drive=d lane=desk", got)
 	}
 }
