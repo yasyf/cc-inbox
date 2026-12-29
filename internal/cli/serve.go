@@ -184,10 +184,7 @@ func ensureNewestDaemon(ctx context.Context) error {
 
 func newDaemonCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "daemon", Short: "The daemonkit-managed cci daemon", Hidden: true}
-	var (
-		addr        string
-		toolsSocket string
-	)
+	var addr string
 	run := &cobra.Command{
 		Use:  "run",
 		Args: cobra.NoArgs,
@@ -208,13 +205,11 @@ func newDaemonCmd() *cobra.Command {
 				return NativeReadHandler(ctx, st, home)
 			})
 			rt.ServeCommands(ServeCommands)
-			rt.ServeTools(ServeTools(toolsSocket))
 			_, err = daemonkit.Serve(cmd.Context(), d, rt.Start)
 			return cmp.Or(err, rt.Err())
 		},
 	}
 	run.Flags().StringVar(&addr, "addr", daemon.Addr, "HTTP listener address")
-	run.Flags().StringVar(&toolsSocket, "tools-socket", "", "Agent Core Protocol v1 tools UDS path")
 	cmd.AddCommand(run)
 	return cmd
 }

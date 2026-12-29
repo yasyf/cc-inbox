@@ -339,3 +339,11 @@ func callerWindow(ctx context.Context) procs.Window {
 	}
 	return procs.CurrentWindow()
 }
+
+func resolveFromCWD(cwd, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || filepath.IsAbs(trimmed) || cwd == "" {
+		return trimmed
+	}
+	return filepath.Join(cwd, trimmed)
+}
