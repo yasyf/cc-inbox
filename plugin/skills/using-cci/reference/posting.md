@@ -62,10 +62,11 @@ file's path, and `cci post` prints that path. Read the file for the rest. Use `s
 status, `ask` for a question, `hold` for a stop, `go` for permission, and `opened`
 or `landed` for a PR event. Use `review` with `--outcome` for a rules-review verdict.
 Address lanes with `--to`; when an action needs the owner, use `--to owner`.
-Put a question a person must answer on a `cc-present` question card
-(`cc-present ask <card.json>`), or your host's own decision card, and carry its
-`tailnet:` link (or `url:` if none prints) on the `--to owner` record with
-`--url`.
+Put a question a person must answer on a `cc-present` question card (a `card`
+block with a `choice`, `approval`, or `input` child — check `cc-present`'s
+`blocks.md`, then run `cc-present ask <card.json>`), or your host's own
+decision card, and post `--kind ask --to owner` with `--url` set to its
+`tailnet:` link (or `url:` if none prints).
 When no live session reads an addressed lane on its drive, `cci post` still
 stores the record and prints one warning on stderr naming the lane, its drive,
 and when it was last seen (or `never seen`); a long-running daemon declares the

@@ -25,7 +25,7 @@ Use the `cci` CLI or, when available, the `cci` MCP tools (`post`, `read`, `inbo
 - `cci show <seq>` (or MCP `read`) prints each given `seq` once (line then body) within a byte budget.
 - Without a subscription, records to your lane arrive as hook context after your next tool call, led once each by open `ask` records you owe; `cci tail --open` prints all of them.
 - Act on any `stopped`, `hold`, or `owner` record addressed to you before your next edit.
-- Check `cci state` for latest `head`, `contract`, and `state` before asking.
+- Check `cci digest` for open items, `cci state` for `head`/`contract`/`state`.
 - When a person asks where a drive or its lanes stand, answer with a living page ([reading.md](reference/reading.md)).
 
 ## Post, answer and close
