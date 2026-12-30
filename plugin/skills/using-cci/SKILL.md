@@ -19,19 +19,20 @@ Subscribed sessions with a push channel receive records as `<channel source="plu
 
 ## Read your mail
 
-Use the `cci` CLI (`cci tail`, `cci show`, `cci grep`, `cci digest`, `cci state`, `cci who`) or, when your host exposes them, the `cci` MCP tools (`post`, `read`, `inbox`, `find`, `close`, `who`, `digest`).
+Use the `cci` CLI or, when available, the `cci` MCP tools (`post`, `read`, `inbox`, `find`, `close`, `who`, `digest`).
 
 - `cci tail` (or MCP `inbox`) returns records since your cursor; `cci tail --to <lane> --mail` from the bound thread reads its mail through the hook's cursor once per record.
 - `cci show <seq>` (or MCP `read`) prints each given `seq` once (line then body) within a byte budget.
 - Without a subscription, records to your lane arrive as hook context after your next tool call, led once each by open `ask` records you owe; `cci tail --open` prints all of them.
 - Act on any `stopped`, `hold`, or `owner` record addressed to you before your next edit.
-- Check `cci state` for the latest `head`, `contract`, and `state` per lane and topic before asking a lane for its head or status.
+- Check `cci state` for latest `head`, `contract`, and `state` before asking.
+- When a person asks where a drive or its lanes stand, answer with a living page ([reading.md](reference/reading.md)).
 
 ## Post, answer and close
 
-Run `cci post --kind <kind> [--to <lane>] [--re <seq>] [--resolves <seq>] [--pr <pr>] [--topic <topic>] [--attr k=v] [--path <file>] "<text>"` (or `--batch <file.json>` for a batch), or call the MCP `post` tool when available. Both default `lane` to the thread's bound lane, subscription, or `root`, and derive `drive` when omitted.
+Run `cci post --kind <kind> [--to <lane>] [--re <seq>] [--resolves <seq>] [--pr <pr>] [--topic <topic>] [--attr k=v] [--path <file>] "<text>"` (or `--batch <file.json>` for a batch), or the MCP `post` tool. Both default `lane` to the thread's bound lane, subscription, or `root`, and derive `drive` when omitted.
 
-Post one record per event. Set `--to` for recipients, `--to owner` when an action needs the owner, or omit `--to` to broadcast. Text over 400 characters spills to a file, keeping 400 characters and the path; use `--path` or `body` for long content. Never type clock times; write `{at}` so `cci` substitutes the record's timestamp. Name earlier records by `seq`, never time.
+Post one record per event. Set `--to` for recipients, `--to owner` for the owner (questions go on a card with `--url`; [posting.md](reference/posting.md)), or omit to broadcast. Text over 400 characters spills to a file, keeping 400 characters and the path; use `--path` or `body` for long content. Never type clock times; write `{at}` so `cci` substitutes the record's timestamp. Name earlier records by `seq`, never time.
 
 Reply with `--re <seq>`. Close `ask`, `decide`, `blocker`, `blocked`, `defect`, `hold`, or `incident` with `--resolves <seq>` (repeatable). Use `cci post --kind answer|withdraw|lift|go|unblock|fix-live` (or the MCP `close` tool) to close records; `withdraw` also takes back a record that opens nothing, such as your own `report`.
 

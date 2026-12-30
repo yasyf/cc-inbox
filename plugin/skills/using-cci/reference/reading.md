@@ -90,3 +90,26 @@ always print whole records.
 JSON ignores `--width` and keeps record text whole. Tail, grep, and state
 still apply their byte budgets in both formats. Wider lines can leave room
 for fewer records within a budget.
+
+## Show a person where a drive stands
+
+Answer a person's question about a drive or its lanes with a living page, not
+pasted records:
+
+1. Read `cci digest --drive <drive>`, plus `cci state` or `cci show <seq>` where
+   a row needs more.
+2. Write a concise cc-ui page to `<drive>.page.json`: `glance` for the state
+   and what happens next, a `table` of open asks, blockers, defects and holds
+   with who owes each, and a `table` of lanes with their latest word (skip
+   closed history). The cc-ui skill has the fields.
+3. Run `cc-present show <drive>.page.json --session <drive>-status` (or your
+   host's page command) — a fixed name per page, never the session's own id;
+   add `--new` only if it refuses. Reply with the verdict and the `tailnet:`
+   link; give `url:` only when no `tailnet:` line prints, and say it opens only
+   on this machine.
+
+To refresh, rewrite that file and run the same `show`: the link stays the same
+(`update-block` is only for boards whose block ids you wrote). Every update
+carries the link; when nothing changed, send none. Questions stay on
+`cc-present`'s own question cards. Without a page command, send the digest's
+facts and the file's path. A reply to an agent stays a `cci post`.
