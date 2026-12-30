@@ -66,7 +66,8 @@ Put a question a person must answer on a `cc-present` question card (a `card`
 block with a `choice`, `approval`, or `input` child — check `cc-present`'s
 `blocks.md`, then run `cc-present ask <card.json>`), or your host's own
 decision card, and post `--kind ask --to owner` with `--url` set to its
-`tailnet:` link (or `url:` if none prints).
+`tailnet:` link (give `url:` only when no `tailnet:` line prints, and say it
+opens only on this machine).
 When no live session reads an addressed lane on its drive, `cci post` still
 stores the record and prints one warning on stderr naming the lane, its drive,
 and when it was last seen (or `never seen`); a long-running daemon declares the
